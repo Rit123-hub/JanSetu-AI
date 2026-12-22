@@ -1,60 +1,92 @@
-# JanSetu AI — Phase 1
+# JanSetu AI
 
-HackFusion 4 local development starter based on the earlier four-file JanSetu
-prototype. It divides the backend into API, service, schema and data layers
-and provides a functional manual grievance workflow with durable local storage,
-an HTML reference interface, a documented API contract and integration tests.
+Agentic AI-powered multilingual grievance redressal prototype for HackFusion 4.
+**Fictional data only. Local demonstration, not an authenticated government
+system.** Do not enter real complaints, personal identifiers or contact details.
+Do not contact the dataset's mock department endpoints.
 
-**Local sandbox only:** no login or authenticated roles yet. Use fictional data.
-Do not deploy publicly or input real grievances. No AI model/agent or Langfuse
-integration has been implemented in this phase. SQLite is temporary; PostgreSQL
-is the intended shared infrastructure once the backend team sets it up.
+## Current milestone
+
+| Agent | Implementation |
+|---|---|
+| 01 — Conversational intake | Text and consent-based Gemini audio transcription, editable draft, citizen confirmation (English, Hindi, Marathi) |
+| 02 — Safety and policy | Validated organiser category master, Gemini classification, deterministic restriction and confidence checks |
+| 03 — Case memory | Local 384-dimensional multilingual E5 embeddings; persisted vector corpus; FAISS exact cosine retrieval (explicit NumPy fallback); optional source-cited Gemini evidence brief |
+| 04 — Duplicate detection | Local semantic/location/time scoring, officer-confirmed incident associations, preserved individual tracking IDs |
+| 05 — Predictive intelligence | Ridge duration regression, logistic SLA-risk classification, chronological evaluation and demo deadline alerts |
+| 06 — Mock action execution | Policy-gated simulated department work orders, local receipts, incident-aware coordination, SLA escalations and independent citizen verification |
+
+The v1.0 local demo includes persistent six-agent orchestration, automatic
+advisory analysis on submission, authenticated officer operations, independent
+citizen verification codes, a periodic SLA monitor and optional metadata-only
+Langfuse OTLP trace export. No retrieved precedent can authorize closure or
+override policy. Mock actions still require explicit officer approval.
+See [UPGRADE_FINAL.md](UPGRADE_FINAL.md) and [DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md).
+This is not production deployment or a real government integration.
 
 ## Windows / VS Code
 
-Extract this ZIP. Open the folder containing this README in VS Code.
-Open Terminal > New Terminal (PowerShell), then run these commands from this folder:
+From the project root (PowerShell):
 
 ```powershell
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements-memory.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements-predictive.txt
+```
+
+If your venv already exists, keep it and skip creation. Place the three
+synthetic organiser CSVs in `data/raw/` according to [DATASET_SOURCE.md](docs/DATASET_SOURCE.md).
+Build the local vector corpus once (first model download needs internet):
+
+```powershell
+.\.venv\Scripts\python.exe -m backend.agents.memory_agent build
+.\.venv\Scripts\python.exe -m backend.agents.memory_agent status
+.\.venv\Scripts\python.exe -m backend.agents.predictive_agent train
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
+
+Configure Gemini in your PowerShell process, never commit a key. If your
+actual key is copied to the clipboard, retrieve it without printing:
+
+```powershell
+$env:GEMINI_API_KEY = (Get-Clipboard -Raw).Trim()
+$env:GEMINI_MODEL = "gemini-3.5-flash-lite"
+$env:JANSETU_OFFICER_PASSWORD = [System.Net.NetworkCredential]::new('', (Read-Host 'Choose officer password (12+ characters)' -AsSecureString)).Password
 .\.venv\Scripts\python.exe -m uvicorn backend.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-If Python 3.12 isn't installed, install it or use a compatible installed Python
-version. The commands use the venv Python directly to avoid activation policy issues.
-Keep the server running and open:
-- http://127.0.0.1:8000 — citizen and officer sandbox
-- http://127.0.0.1:8000/docs — interactive API
+- http://127.0.0.1:8000 — portal
+- http://127.0.0.1:8000/docs — API documentation
 - http://127.0.0.1:8000/health — health check
 
-Stop with Ctrl+C. On later launches, only the uvicorn command is needed.
+## Demo flow
 
-## Walkthrough
+1. Submit a fictional streetlight or drainage grievance through Agent 01.
+   Confirm the reviewed draft and select Gemini policy assessment consent.
+2. Agent 02 classifies the issue, verifies the supplied category master and
+   decides eligibility, while sensitive/identity-hiding cases remain restricted.
+3. Sign in to Officer dashboard and open Workflow center. Analysis runs automatically after submission; you can also inspect the ticket and select **Find similar cases**. Agent 03 searches only
+   approved same-category history, showing up to five source records and
+   cosine scores. Optional Gemini generation sends only permitted synthetic
+   historical resolution evidence. It does not send the current complaint.
+4. Inspect Agent 03 executions under **Audit & agents**.
+5. In Officer dashboard, scan two similar active fictional complaints and confirm an incident group only if they describe the same incident. Each tracking ID remains independent. Inspect [UPGRADE_DUPLICATES.md](UPGRADE_DUPLICATES.md).
+6. Run SLA predictions in the SLA intelligence view and inspect the ranked advisory queue. See [UPGRADE_PREDICTIVE.md](UPGRADE_PREDICTIVE.md).
+7. Open an eligible ticket in Officer dashboard and run Agent 06 mock resolution. Inspect the work order and local receipts in Action center, then independently confirm or reopen through Track grievances with the private verification code. For grouped tickets, use the representative and apply shared completion to other members individually. See [UPGRADE_ACTIONS.md](UPGRADE_ACTIONS.md).
+8. For a fictional protected case, verify retrieval and mock actions are disabled and the
+   tracking view withholds details. Do not trigger real-world actions.
 
-1. In Citizen desk, submit a fictional damaged-water-pipe complaint.
-2. Save the assigned JS tracking ID.
-3. Switch to Officer desk, open the ticket, and enter a fictional repair note.
-4. Switch to Citizen desk; track the ID and select Still unresolved.
-5. Repeat officer resolution, then confirm closure as the citizen.
-6. Verify the status and case history. Data is stored in data/jansetu.db.
+More setup, design details and limitations: [UPGRADE_MEMORY.md](UPGRADE_MEMORY.md).
+The CSVs, vector index, database and secrets are excluded from Git.
 
 ## Project structure
 
-- backend/api: FastAPI routes
-- backend/core: temporary SQLite infrastructure
-- backend/schemas: validated request and response models
-- backend/services: grievance lifecycle logic
-- backend/agents, workflows, observability: future agent integration
-- frontend: existing lightweight reference UI; React is the next frontend task
-- data/raw: place the three actual organiser CSVs here
-- ml: future training and artifacts
-- tests: end-to-end API tests
-- docs/API.md and docs/TEAM.md: integration and team handoff
-
-## Next milestone
-
-Inspect the actual three organiser datasets before designing category rules,
-routing, duplicate matching or training models. Then add authentication and
-the shared workflow state, PostgreSQL, and the first Intake Agent.
+- `backend/agents/`: AI engines
+- `backend/api/`, `backend/schemas/`, `backend/services/`: APIs and workflows
+- `backend/core/`: SQLite, migrations and access controls
+- `backend/observability/`, `backend/workflows/`: persistent orchestration, monitoring and opt-in traces
+- `frontend/index.html`: local web portal
+- `data/raw/`, `data/processed/`: ignored data and generated dense vectors
+- `tests/`: automated regression tests
+- `docs/`: API and dataset source documentation

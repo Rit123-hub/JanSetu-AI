@@ -1,46 +1,102 @@
+import asyncio
+import logging
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
-
-from fastapi import FastAPI
-from fastapi.responses import FileResponse
+from fastapi import FastAPI,Request
+from fastapi.responses import FileResponse,JSONResponse
+from fastapi.exceptions import RequestValidationError
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from backend.api.grievances import router
 from backend.api.intake import router as intake_router
-from backend.core.database import initialize, transaction
+from backend.api.policy import router as policy_router
+from backend.api.memory import router as memory_router
+from backend.api.duplicates import router as duplicate_router
+from backend.api.predictive import router as predictive_router
+from backend.api.actions import router as action_router
+from backend.api.auth import router as auth_router
+from backend.api.workflows import router as workflow_router
+from backend.core.database import initialize,transaction
+from backend.core import security
+from backend.workflows import orchestrator,monitor
+from backend.observability import langfuse
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT=Path(__file__).resolve().parents[1]
+LOG=logging.getLogger("jansetu.worker")
 
-def create_app(database: Path | None = None):
-    db = Path(database) if database is not None else Path(
-        os.environ.get("JANSETU_DB", ROOT / "data" / "jansetu.db")
-    )
+def create_app(database:Path|None=None,*,enforce_auth=True,monitor_enabled=None):
+    db=Path(database) if database is not None else Path(os.environ.get("JANSETU_DB",ROOT/"data"/"jansetu.db"))
+    enabled=enforce_auth if monitor_enabled is None else monitor_enabled
 
     @asynccontextmanager
     async def lifespan(app):
         initialize(db)
-        yield
+        stop=asyncio.Event()
+        async def worker():
+            while not stop.is_set():
+                try:await asyncio.to_thread(orchestrator.process_next,db)
+                except Exception as exc:LOG.warning("Workflow worker check failed: %s",type(exc).__name__)
+                try:await asyncio.wait_for(stop.wait(),timeout=2)
+                except asyncio.TimeoutError:pass
+        async def monitor_worker():
+            while not stop.is_set():
+                try:await asyncio.to_thread(monitor.cycle,db)
+                except Exception as exc:LOG.warning("SLA monitor check failed: %s",type(exc).__name__)
+                try:await asyncio.wait_for(stop.wait(),timeout=monitor.interval())
+                except asyncio.TimeoutError:pass
+        async def exporter():
+            while not stop.is_set():
+                try:await asyncio.to_thread(langfuse.export_next,db)
+                except Exception as exc:LOG.warning("Trace export check failed: %s",type(exc).__name__)
+                try:await asyncio.wait_for(stop.wait(),timeout=5)
+                except asyncio.TimeoutError:pass
+        tasks=[asyncio.create_task(f()) for f in (worker,monitor_worker,exporter)] if enabled else []
+        try:yield
+        finally:
+            stop.set()
+            if tasks:await asyncio.gather(*tasks,return_exceptions=True)
 
-    app = FastAPI(
-        title="JanSetu AI — Local Development Sandbox",
-        version="0.3.0",
-        description="Phase 3 local-only prototype. Fictional data only. "
-                    "Role simulation, not authenticated access.",
-        lifespan=lifespan,
-    )
-    app.state.database = db
-    app.include_router(router)
-    app.include_router(intake_router)
+    app=FastAPI(title="JanSetu AI — Grievance Intelligence",version="1.0.0",
+        description="Fictional local demonstration. Authenticated officer operations, citizen verification capabilities, six-agent workflows and safe simulated actions.",lifespan=lifespan)
+    app.state.database=db
+    app.state.enforce_auth=enforce_auth
+    app.state.worker_enabled=enabled
+    app.add_middleware(TrustedHostMiddleware,allowed_hosts=["localhost","127.0.0.1","testserver"])
 
-    @app.get("/", include_in_schema=False)
-    def home():
-        return FileResponse(ROOT / "frontend" / "index.html")
+    @app.middleware("http")
+    async def access(request:Request,call_next):
+        path=request.url.path
+        if path.startswith("/api/"):
+            if enforce_auth:
+                if request.method not in ("GET","HEAD","OPTIONS"):
+                    origin=request.headers.get("origin")
+                    if (origin and origin!=str(request.base_url).rstrip("/")) or request.headers.get("sec-fetch-site")=="cross-site":
+                        return JSONResponse({"detail":"Cross-origin request not allowed."},status_code=403,headers={"Cache-Control":"no-store"})
+                if not security.public_route(request.method,path):
+                    if not await asyncio.to_thread(security.active_session,request):
+                        return JSONResponse({"detail":"Officer sign-in required."},status_code=401,headers={"Cache-Control":"no-store"})
+        response=await call_next(request)
+        if path.startswith("/api/"):response.headers["Cache-Control"]="no-store"
+        response.headers["X-Content-Type-Options"]="nosniff"
+        response.headers["Referrer-Policy"]="no-referrer"
+        response.headers["X-Frame-Options"]="DENY"
+        return response
 
-    @app.get("/health", tags=["Health"])
+    @app.exception_handler(RequestValidationError)
+    async def validation(request,exc):
+        # Avoid reflecting passwords, verification codes, recordings or complaints.
+        return JSONResponse({"detail":"Invalid request. Check the required fields and formats."},status_code=422)
+
+    for r in (router,intake_router,policy_router,memory_router,duplicate_router,predictive_router,action_router,auth_router,workflow_router):
+        app.include_router(r)
+
+    @app.get("/",include_in_schema=False)
+    def home():return FileResponse(ROOT/"frontend"/"index.html")
+
+    @app.get("/health",tags=["Health"])
     def health():
-        with transaction(db) as conn:
-            conn.execute("SELECT 1").fetchone()
-        return {"status": "ok", "database": "sqlite", "mode": "local-sandbox"}
-
+        with transaction(db) as conn:conn.execute("SELECT 1").fetchone()
+        return {"status":"ok","database":"sqlite","mode":"local-sandbox"}
     return app
 
-app = create_app()
+app=create_app()

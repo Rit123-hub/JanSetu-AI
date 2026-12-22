@@ -13,6 +13,9 @@ class InvalidTransition(Exception):
 class ResolutionNoteRequired(Exception):
     pass
 
+class RestrictedCase(Exception):
+    pass
+
 TRANSITIONS = {
     "resolve": ({"Awaiting review", "Reopened"}, "Awaiting confirmation", "Officer"),
     "confirm": ({"Awaiting confirmation"}, "Closed", "Citizen"),
@@ -29,7 +32,7 @@ def _view(db, ticket_id):
     )
     return {**dict(row), "events": [dict(event) for event in events]}
 
-def create(path: Path, data: Complaint):
+def create(path: Path, data: Complaint, *, issue_code=False):
     ticket_id = "JS-" + uuid4().hex
     with transaction(path, write=True) as db:
         db.execute(
@@ -40,7 +43,11 @@ def create(path: Path, data: Complaint):
             "INSERT INTO events(ticket,actor,note) VALUES (?,'Citizen','Complaint submitted')",
             (ticket_id,),
         )
-        return _view(db, ticket_id)
+        result=_view(db,ticket_id)
+        if issue_code:
+            from backend.core.security import issue_citizen_token
+            result["verification_code"]=issue_citizen_token(db,ticket_id)
+        return result
 
 def get(path: Path, ticket_id: str):
     with transaction(path) as db:
@@ -61,6 +68,22 @@ def decide(path: Path, ticket_id: str, data: Decision):
         raise ResolutionNoteRequired("Enter a resolution note")
     with transaction(path, write=True) as db:
         current = _view(db, ticket_id)
+        if db.execute("SELECT 1 FROM policy_runs WHERE ticket=? AND restricted=1 LIMIT 1",(ticket_id,)).fetchone():
+            raise RestrictedCase("Restricted case requires authorized human review.")
+        if data.action=="resolve" and db.execute("SELECT 1 FROM work_orders WHERE ticket=? AND state='assigned'",(ticket_id,)).fetchone():
+            raise InvalidTransition("An assigned mock work order exists. Complete or cancel it before manual resolution.")
+        if data.action=="confirm":
+            last=db.execute("SELECT actor FROM events WHERE ticket=? AND note LIKE 'Awaiting confirmation%' ORDER BY seq DESC LIMIT 1",(ticket_id,)).fetchone()
+            if last and last["actor"]=="AI_SYSTEM":
+                from backend.services.memory import _policy_snapshot,_eligible
+                from backend.services import datasets
+                try:
+                    ds=datasets.load_datasets()
+                    p,hidden=_policy_snapshot(db,ticket_id)
+                    if not _eligible(p,hidden,ds):
+                        raise RestrictedCase("Current policy approval required to confirm a mock resolution.")
+                except datasets.DatasetError:
+                    raise RestrictedCase("Category master unavailable; cannot confirm mock resolution.") from None
         if current["status"] not in allowed:
             raise InvalidTransition("This action is unavailable for the current status")
         db.execute("UPDATE tickets SET status=? WHERE id=?", (target, ticket_id))
@@ -84,7 +107,7 @@ def overview(path: Path):
 
 def audit_feed(path: Path):
     """Minimal case-event metadata; raw resolution notes and complaint text omitted."""
-    allowed = {"Complaint submitted", "Awaiting confirmation", "Closed", "Reopened"}
+    allowed = {"Complaint submitted", "Awaiting confirmation", "Closed", "Reopened", "Mock work order assigned", "Mock escalation recorded"}
     with transaction(path) as db:
         result = []
         for row in db.execute(

@@ -26,6 +26,92 @@ CREATE TABLE IF NOT EXISTS intake_runs (
     latency_ms INTEGER NOT NULL CHECK(latency_ms >= 0),
     created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS policy_runs (
+    id TEXT PRIMARY KEY,
+    ticket TEXT NOT NULL REFERENCES tickets(id),
+    restricted INTEGER NOT NULL CHECK(restricted IN (0,1)),
+    payload TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS policy_ticket_idx ON policy_runs(ticket);
+CREATE TABLE IF NOT EXISTS memory_runs (
+    id TEXT PRIMARY KEY,
+    ticket TEXT NOT NULL REFERENCES tickets(id),
+    payload TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS memory_ticket_idx ON memory_runs(ticket);
+CREATE TABLE IF NOT EXISTS duplicate_runs (
+    id TEXT PRIMARY KEY,
+    ticket TEXT NOT NULL REFERENCES tickets(id),
+    payload TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS duplicate_ticket_idx ON duplicate_runs(ticket);
+CREATE TABLE IF NOT EXISTS incident_groups (
+    id TEXT PRIMARY KEY,
+    representative TEXT NOT NULL REFERENCES tickets(id),
+    category_id TEXT NOT NULL,
+    created TEXT NOT NULL,
+    state TEXT NOT NULL CHECK(state IN ('active','dissolved'))
+);
+CREATE TABLE IF NOT EXISTS incident_members (
+    group_id TEXT NOT NULL REFERENCES incident_groups(id),
+    ticket TEXT NOT NULL UNIQUE REFERENCES tickets(id),
+    PRIMARY KEY(group_id,ticket)
+);
+CREATE TABLE IF NOT EXISTS predictive_runs (
+    id TEXT PRIMARY KEY,
+    ticket TEXT NOT NULL REFERENCES tickets(id),
+    payload TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS predictive_ticket_idx ON predictive_runs(ticket);
+CREATE TABLE IF NOT EXISTS action_runs (
+    id TEXT PRIMARY KEY,
+    ticket TEXT NOT NULL REFERENCES tickets(id),
+    payload TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS action_ticket_idx ON action_runs(ticket);
+CREATE TABLE IF NOT EXISTS work_orders (
+    id TEXT PRIMARY KEY,
+    ticket TEXT NOT NULL REFERENCES tickets(id),
+    state TEXT NOT NULL CHECK(state IN ('assigned','completed','cancelled')),
+    payload TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS active_work_order_idx ON work_orders(ticket) WHERE state='assigned';
+CREATE TABLE IF NOT EXISTS action_applications (
+    ticket TEXT NOT NULL REFERENCES tickets(id),
+    order_id TEXT NOT NULL REFERENCES work_orders(id),
+    created TEXT NOT NULL,
+    PRIMARY KEY(ticket,order_id)
+);
+CREATE TABLE IF NOT EXISTS action_escalations (
+    id TEXT PRIMARY KEY,
+    ticket TEXT NOT NULL REFERENCES tickets(id),
+    policy_run_id TEXT NOT NULL,
+    band TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    UNIQUE(ticket,policy_run_id,band)
+);
+CREATE TABLE IF NOT EXISTS incident_events (
+    id TEXT PRIMARY KEY,
+    group_id TEXT NOT NULL REFERENCES incident_groups(id),
+    payload TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS officer_sessions (
+ token_hash TEXT PRIMARY KEY, expires REAL NOT NULL, password_tag TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS login_attempts (attempted_at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS citizen_capabilities (
+ ticket TEXT PRIMARY KEY REFERENCES tickets(id), token_hash TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS workflow_runs (
+ id TEXT PRIMARY KEY, ticket TEXT NOT NULL REFERENCES tickets(id),
+ state TEXT NOT NULL, queued_at REAL NOT NULL, updated_at REAL NOT NULL,
+ payload TEXT NOT NULL, export_state TEXT NOT NULL DEFAULT 'not_sent'
+);
+CREATE UNIQUE INDEX IF NOT EXISTS active_workflow_idx ON workflow_runs(ticket) WHERE state IN ('queued','running');
+CREATE TABLE IF NOT EXISTS monitor_cycles (
+ id TEXT PRIMARY KEY, created TEXT NOT NULL, payload TEXT NOT NULL
+);
 """
 
 def connect(path: Path):

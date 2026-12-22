@@ -7,7 +7,7 @@ from backend.main import create_app
 class PortalTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.client = TestClient(create_app(Path(self.tmp.name) / "test.db"))
+        self.client = TestClient(create_app(Path(self.tmp.name) / "test.db",enforce_auth=False))
         self.client.__enter__()
 
     def tearDown(self):

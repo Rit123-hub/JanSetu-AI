@@ -1,5 +1,6 @@
 from typing import Annotated, Literal
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, StrictBool
+from backend.schemas.policy import PolicyDecision
 
 Status = Literal["Awaiting review", "Awaiting confirmation", "Closed", "Reopened"]
 
@@ -8,10 +9,14 @@ class Complaint(BaseModel):
     locality: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=120)]
     complaint: Annotated[str, StringConstraints(strip_whitespace=True, min_length=5, max_length=2000)]
 
+class TicketSubmission(Complaint):
+    policy_consent: StrictBool = False
+
 class Decision(BaseModel):
     model_config = ConfigDict(extra="forbid")
     action: Literal["resolve", "confirm", "reopen"]
     note: str = Field(default="", max_length=500)
+    verification_code: str = Field(default="",max_length=128,repr=False)
 
 class Event(BaseModel):
     actor: str
@@ -26,3 +31,5 @@ class QueueItem(BaseModel):
 class Ticket(QueueItem):
     complaint: str
     events: list[Event]
+    policy: PolicyDecision | None = None
+    verification_code: str | None = Field(default=None,repr=False)
