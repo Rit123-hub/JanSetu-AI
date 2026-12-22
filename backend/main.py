@@ -6,6 +6,7 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from backend.api.grievances import router
 from backend.api.intake import router as intake_router
+from backend.api.policy import router as policy_router
 from backend.core.database import initialize, transaction
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,7 +23,7 @@ def create_app(database: Path | None = None):
 
     app = FastAPI(
         title="JanSetu AI — Local Development Sandbox",
-        version="0.3.0",
+        version="0.4.0",
         description="Phase 3 local-only prototype. Fictional data only. "
                     "Role simulation, not authenticated access.",
         lifespan=lifespan,
@@ -30,6 +31,7 @@ def create_app(database: Path | None = None):
     app.state.database = db
     app.include_router(router)
     app.include_router(intake_router)
+    app.include_router(policy_router)
 
     @app.get("/", include_in_schema=False)
     def home():

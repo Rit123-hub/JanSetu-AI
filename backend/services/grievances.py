@@ -13,6 +13,9 @@ class InvalidTransition(Exception):
 class ResolutionNoteRequired(Exception):
     pass
 
+class RestrictedCase(Exception):
+    pass
+
 TRANSITIONS = {
     "resolve": ({"Awaiting review", "Reopened"}, "Awaiting confirmation", "Officer"),
     "confirm": ({"Awaiting confirmation"}, "Closed", "Citizen"),
@@ -61,6 +64,8 @@ def decide(path: Path, ticket_id: str, data: Decision):
         raise ResolutionNoteRequired("Enter a resolution note")
     with transaction(path, write=True) as db:
         current = _view(db, ticket_id)
+        if db.execute("SELECT 1 FROM policy_runs WHERE ticket=? AND restricted=1 LIMIT 1",(ticket_id,)).fetchone():
+            raise RestrictedCase("Restricted case requires authorized human review.")
         if current["status"] not in allowed:
             raise InvalidTransition("This action is unavailable for the current status")
         db.execute("UPDATE tickets SET status=? WHERE id=?", (target, ticket_id))

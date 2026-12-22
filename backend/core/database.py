@@ -26,6 +26,13 @@ CREATE TABLE IF NOT EXISTS intake_runs (
     latency_ms INTEGER NOT NULL CHECK(latency_ms >= 0),
     created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS policy_runs (
+    id TEXT PRIMARY KEY,
+    ticket TEXT NOT NULL REFERENCES tickets(id),
+    restricted INTEGER NOT NULL CHECK(restricted IN (0,1)),
+    payload TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS policy_ticket_idx ON policy_runs(ticket);
 """
 
 def connect(path: Path):
