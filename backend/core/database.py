@@ -39,6 +39,29 @@ CREATE TABLE IF NOT EXISTS memory_runs (
     payload TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS memory_ticket_idx ON memory_runs(ticket);
+CREATE TABLE IF NOT EXISTS duplicate_runs (
+    id TEXT PRIMARY KEY,
+    ticket TEXT NOT NULL REFERENCES tickets(id),
+    payload TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS duplicate_ticket_idx ON duplicate_runs(ticket);
+CREATE TABLE IF NOT EXISTS incident_groups (
+    id TEXT PRIMARY KEY,
+    representative TEXT NOT NULL REFERENCES tickets(id),
+    category_id TEXT NOT NULL,
+    created TEXT NOT NULL,
+    state TEXT NOT NULL CHECK(state IN ('active','dissolved'))
+);
+CREATE TABLE IF NOT EXISTS incident_members (
+    group_id TEXT NOT NULL REFERENCES incident_groups(id),
+    ticket TEXT NOT NULL UNIQUE REFERENCES tickets(id),
+    PRIMARY KEY(group_id,ticket)
+);
+CREATE TABLE IF NOT EXISTS incident_events (
+    id TEXT PRIMARY KEY,
+    group_id TEXT NOT NULL REFERENCES incident_groups(id),
+    payload TEXT NOT NULL
+);
 """
 
 def connect(path: Path):

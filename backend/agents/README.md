@@ -3,7 +3,7 @@
 1. Conversational intake: `intake_agent.py`, `voice_agent.py`
 2. Safety & Policy: `policy_agent.py`
 3. Case Memory / RAG: `memory_agent.py`, `services/memory.py`
-4. Duplicate detection: pending
+4. Duplicate detection: `duplicate_agent.py`, `services/duplicates.py` (reviewed incident grouping)
 5. Predictive intelligence: pending
 6. Mock action execution: pending
 

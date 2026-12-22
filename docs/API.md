@@ -51,3 +51,24 @@ to send permitted historical resolution excerpts to Gemini, not the current
 complaint or locality. Similarity is normalized-vector cosine, not calibrated
 confidence. The stored policy confidence is independent. This is a local
 unauthenticated demo, not an access-control implementation for production.
+
+## Agent 04 — Duplicate detection and incident grouping (Phase 5)
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | /api/duplicates/status | Model, design thresholds, scan count |
+| POST | /api/duplicates/tickets/{id}/scan | Scan same-category eligible active local cases |
+| GET | /api/duplicates/alerts | Current ungrouped candidate alerts (latest eligible scans) |
+| POST | /api/duplicates/tickets/{id}/confirm | Confirm a candidate with run_id, candidate_id, confirm: true |
+| GET | /api/duplicates/groups | Visible confirmed associations; protected groups withheld |
+| POST | /api/duplicates/groups/{id}/dissolve | Remove association with confirm: true |
+| GET | /api/duplicates/audit | Minimal scan and grouping-event audit |
+
+Scanning logs a read-only recommendation (matches/no_match/blocked/error).
+Confirm requires a fresh matching run and current policy eligibility. A
+conflict or absent confirmation returns HTTP 409. Group members are never
+deleted from the tickets table, and no case state or status history is
+changed. A group is a distinct INC- entity; its representative is not an
+authorization to close or act on member grievances. Dissolution removes
+only the current association and records the simulated officer action.
+No authentication is implemented; fictional local data only.

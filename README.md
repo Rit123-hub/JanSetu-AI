@@ -12,7 +12,7 @@ Do not contact the dataset's mock department endpoints.
 | 01 — Conversational intake | Text and consent-based Gemini audio transcription, editable draft, citizen confirmation (English, Hindi, Marathi) |
 | 02 — Safety and policy | Validated organiser category master, Gemini classification, deterministic restriction and confidence checks |
 | 03 — Case memory | Local 384-dimensional multilingual E5 embeddings; persisted vector corpus; FAISS exact cosine retrieval (explicit NumPy fallback); optional source-cited Gemini evidence brief |
-| 04 — Duplicate detection | Pending |
+| 04 — Duplicate detection | Local semantic/location/time scoring, officer-confirmed incident associations, preserved individual tracking IDs |
 | 05 — Predictive intelligence | Pending |
 | 06 — Mock action execution | Pending |
 
@@ -20,7 +20,7 @@ The portal also includes ticket tracking, simulated officer review, citizen
 verification and a local execution audit. End-to-end autonomous orchestration,
 authenticated roles, and external observability (Langfuse/LangSmith) remain
 future milestones. No retrieved precedent can authorize closure or override
-policy. Agent 03 retrieval is explicitly initiated from an eligible ticket.
+policy. Agents 03 and 04 are explicitly initiated from an eligible ticket.
 
 ## Windows / VS Code
 
@@ -66,7 +66,8 @@ $env:GEMINI_MODEL = "gemini-3.5-flash-lite"
    cosine scores. Optional Gemini generation sends only permitted synthetic
    historical resolution evidence. It does not send the current complaint.
 4. Inspect Agent 03 executions under **Audit & agents**.
-5. For a fictional protected case, verify retrieval is disabled and the
+5. In Officer dashboard, scan two similar active fictional complaints and confirm an incident group only if they describe the same incident. Each tracking ID remains independent. Inspect [UPGRADE_DUPLICATES.md](UPGRADE_DUPLICATES.md).
+6. For a fictional protected case, verify retrieval is disabled and the
    tracking view withholds details. Do not trigger real-world actions.
 
 More setup, design details and limitations: [UPGRADE_MEMORY.md](UPGRADE_MEMORY.md).
