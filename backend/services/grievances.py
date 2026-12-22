@@ -1,0 +1,126 @@
+from pathlib import Path
+from uuid import uuid4
+
+from backend.core.database import transaction
+from backend.schemas.grievance import Complaint, Decision
+
+class MissingTicket(Exception):
+    pass
+
+class InvalidTransition(Exception):
+    pass
+
+class ResolutionNoteRequired(Exception):
+    pass
+
+TRANSITIONS = {
+    "resolve": ({"Awaiting review", "Reopened"}, "Awaiting confirmation", "Officer"),
+    "confirm": ({"Awaiting confirmation"}, "Closed", "Citizen"),
+    "reopen": ({"Awaiting confirmation"}, "Reopened", "Citizen"),
+}
+
+def _view(db, ticket_id):
+    row = db.execute("SELECT * FROM tickets WHERE id=?", (ticket_id,)).fetchone()
+    if row is None:
+        raise MissingTicket("Tracking ID not found")
+    events = db.execute(
+        "SELECT actor,note,created FROM events WHERE ticket=? ORDER BY seq",
+        (ticket_id,),
+    )
+    return {**dict(row), "events": [dict(event) for event in events]}
+
+def create(path: Path, data: Complaint):
+    ticket_id = "JS-" + uuid4().hex
+    with transaction(path, write=True) as db:
+        db.execute(
+            "INSERT INTO tickets(id,locality,complaint,status) VALUES (?,?,?,'Awaiting review')",
+            (ticket_id, data.locality, data.complaint),
+        )
+        db.execute(
+            "INSERT INTO events(ticket,actor,note) VALUES (?,'Citizen','Complaint submitted')",
+            (ticket_id,),
+        )
+        return _view(db, ticket_id)
+
+def get(path: Path, ticket_id: str):
+    with transaction(path) as db:
+        return _view(db, ticket_id)
+
+def queue(path: Path):
+    with transaction(path) as db:
+        rows = db.execute(
+            "SELECT id,locality,status FROM tickets "
+            "WHERE status IN ('Awaiting review','Reopened') ORDER BY rowid"
+        )
+        return [dict(row) for row in rows]
+
+def decide(path: Path, ticket_id: str, data: Decision):
+    allowed, target, actor = TRANSITIONS[data.action]
+    note = data.note.strip()
+    if data.action == "resolve" and not note:
+        raise ResolutionNoteRequired("Enter a resolution note")
+    with transaction(path, write=True) as db:
+        current = _view(db, ticket_id)
+        if current["status"] not in allowed:
+            raise InvalidTransition("This action is unavailable for the current status")
+        db.execute("UPDATE tickets SET status=? WHERE id=?", (target, ticket_id))
+        db.execute(
+            "INSERT INTO events(ticket,actor,note) VALUES (?,?,?)",
+            (ticket_id, actor, f"{target} — {note}" if note else target),
+        )
+        return _view(db, ticket_id)
+
+def overview(path: Path):
+    """Local officer view: aggregate persisted case statuses, not AI metrics."""
+    with transaction(path) as db:
+        counts = {s: 0 for s in ("Awaiting review", "Awaiting confirmation", "Closed", "Reopened")}
+        for row in db.execute("SELECT status, COUNT(*) AS n FROM tickets GROUP BY status"):
+            counts[row["status"]] = row["n"]
+        events = db.execute("SELECT COUNT(*) AS n FROM events").fetchone()["n"]
+        tickets = [dict(row) for row in db.execute(
+            "SELECT id, locality, status FROM tickets ORDER BY rowid DESC"
+        )]
+        return {"total": sum(counts.values()), "counts": counts, "events": events, "tickets": tickets}
+
+def audit_feed(path: Path):
+    """Minimal case-event metadata; raw resolution notes and complaint text omitted."""
+    allowed = {"Complaint submitted", "Awaiting confirmation", "Closed", "Reopened"}
+    with transaction(path) as db:
+        result = []
+        for row in db.execute(
+            "SELECT ticket, actor, note, created FROM events ORDER BY seq DESC LIMIT 100"
+        ):
+            action = row["note"].split(" — ", 1)[0]
+            result.append({"ticket": row["ticket"], "actor": row["actor"],
+                           "action": action if action in allowed else "Status event",
+                           "created": row["created"]})
+        return result
+
+def seed_demo(path: Path):
+    """Insert a fixed set of fictional scenarios once; never overwrite user cases."""
+    samples = [
+        ("JS-DEMO-001", "Demo Ward 04", "Fictional water pipe leaking near the bus stop.", []),
+        ("JS-DEMO-002", "Demo Ward 07", "Fictional rubbish collection missed for two days.", []),
+        ("JS-DEMO-003", "Demo Ward 02", "Fictional streetlight not working.", [
+            ("Officer", "Awaiting confirmation — Demo streetlight repaired")]),
+        ("JS-DEMO-004", "Demo Ward 09", "Fictional pothole in the main road.", [
+            ("Officer", "Awaiting confirmation — Demo road repaired"), ("Citizen", "Closed")]),
+        ("JS-DEMO-005", "Demo Ward 04", "Fictional drainage complaint.", [
+            ("Officer", "Awaiting confirmation — Demo inspection completed"),
+            ("Citizen", "Reopened — Demo citizen requested follow-up")]),
+    ]
+    inserted = 0
+    with transaction(path, write=True) as db:
+        for ticket_id, locality, complaint, history in samples:
+            status = history[-1][1].split(" — ", 1)[0] if history else "Awaiting review"
+            cursor = db.execute(
+                "INSERT OR IGNORE INTO tickets(id,locality,complaint,status) VALUES (?,?,?,?)",
+                (ticket_id, locality, complaint, status),
+            )
+            if cursor.rowcount == 0:
+                continue
+            inserted += 1
+            db.execute("INSERT INTO events(ticket,actor,note) VALUES (?,'Citizen','Complaint submitted')", (ticket_id,))
+            db.executemany("INSERT INTO events(ticket,actor,note) VALUES (?,?,?)",
+                           [(ticket_id, actor, note) for actor, note in history])
+    return {"inserted": inserted}
