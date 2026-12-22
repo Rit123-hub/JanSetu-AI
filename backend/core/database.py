@@ -33,6 +33,12 @@ CREATE TABLE IF NOT EXISTS policy_runs (
     payload TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS policy_ticket_idx ON policy_runs(ticket);
+CREATE TABLE IF NOT EXISTS memory_runs (
+    id TEXT PRIMARY KEY,
+    ticket TEXT NOT NULL REFERENCES tickets(id),
+    payload TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS memory_ticket_idx ON memory_runs(ticket);
 """
 
 def connect(path: Path):
