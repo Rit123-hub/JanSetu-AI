@@ -72,3 +72,69 @@ changed. A group is a distinct INC- entity; its representative is not an
 authorization to close or act on member grievances. Dissolution removes
 only the current association and records the simulated officer action.
 No authentication is implemented; fictional local data only.
+
+## Agent 05 — Predictive SLA intelligence (Phase 6)
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | /api/predictive/overview | Model evaluation, current deterministic deadlines and ranked eligible queue |
+| POST | /api/predictive/refresh | Batch-score routine unresolved grievances and audit results |
+| POST | /api/predictive/tickets/{id}/predict | Per-ticket prediction/deadline check with audit |
+| GET | /api/predictive/runs | Minimal latest 100 prediction run records |
+
+JSON training artifact is generated locally by the predictive_agent CLI.
+Model absence/staleness gives deadline-only checks, not fabricated risk.
+Unassessed/restricted/closed/awaiting-verification tickets cannot be scored.
+The read-only overview recomputes deadlines from original submission
+timestamps; recorded predictions are available only for the current model
+and policy evaluation. Actual deadline level overrides model risk. Scores
+are synthetic and uncalibrated; no auto-routing, status update or contact.
+
+## Agent 06 — Mock action execution
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | /api/actions/overview | Visible mock orders, escalation records, counters |
+| GET | /api/actions/tickets/{id} | Current policy/state gate, available actions |
+| POST | /api/actions/tickets/{id}/execute | Explicit confirmed action and decision audit |
+| GET | /api/actions/audit | Latest 100 minimal tool decision records |
+
+Execute body: `{"action":"automate","confirm":true,"duplicate_reviewed_as_separate":false}`.
+Valid actions: assign, complete, automate, apply_shared, escalate, cancel.
+Blocked decisions return structured runs with status blocked; they do not
+change case state. Re-checks current policy, mock department directory and
+confirmed incident ownership in a transaction. A pending duplicate alert
+requires group review or explicit confirmation that candidates are separate.
+All tool receipts are generated locally. A completion moves an individual
+ticket to Awaiting confirmation; only the separate citizen endpoint can
+close it. Escalation has no status change and no real notification.
+No production authentication or external tool access is implemented.
+
+## v1.0 final integration
+
+Default app requires an officer session on administrative API families
+(including queue, policy, memory, duplicates, prediction, work orders, audit
+and workflow). Earlier phase documentation predates authentication.
+Citizen registration and random-ID tracking remain available; confirm and
+reopen require the private verification_code returned only when creating a
+new grievance. Officer resolve requires a valid officer session. Legacy
+verification-code recovery is offline CLI only. Restricted cases remain
+withheld even in officer view.
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | /api/auth/status | Access configuration and session state |
+| POST | /api/auth/login | Officer password; HttpOnly session cookie |
+| POST | /api/auth/logout | Invalidate officer session |
+| GET | /api/tickets/{id}/progress | Minimal citizen-safe analysis state |
+| GET | /api/workflows/overview | Recent workflow runs and counts (officer) |
+| GET | /api/workflows/tickets/{id} | Latest workflow for ticket (officer) |
+| POST | /api/workflows/tickets/{id} | Enqueue explicit workflow (officer) |
+| GET | /api/workflows/monitor | Monitor cycles and trace export counts (officer) |
+| POST | /api/workflows/retry-export | Requeue failed or stranded trace exports (officer) |
+
+Workflow POST body: `{"execute_mock":true,"confirm_mock":true}`.
+Omit/false for advisory-only. Response 202 means queued, not completed;
+poll latest workflow. A concurrent run for that ticket returns 409.
+Workflow authorization is not inferred from stored LLM text. The worker
+rechecks policy and evidence stages before calling the action service.

@@ -91,7 +91,7 @@ class MemoryAPITests(unittest.TestCase):
         self.index = Path(self.temp.name)/"case_memory.npz"
         self.env = patch.dict(os.environ,{"JANSETU_MEMORY_INDEX":str(self.index),"GEMINI_API_KEY":"fake-test-key","JANSETU_POLICY_THRESHOLD":"0.85"})
         self.env.start()
-        self.client = TestClient(create_app(self.db))
+        self.client = TestClient(create_app(self.db,enforce_auth=False))
         self.client.__enter__()
         agent.build_index(path=self.index,embed=stub_embed)
         self.enc = patch("backend.agents.memory_agent.encode",side_effect=stub_embed)

@@ -20,7 +20,7 @@ def response(category="C009",confidence=.96,possible=False):
 class PolicyTests(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory()
-        self.client=TestClient(create_app(Path(self.temp.name)/"test.db"))
+        self.client=TestClient(create_app(Path(self.temp.name)/"test.db",enforce_auth=False))
         self.client.__enter__()
         self.env=patch.dict(os.environ,{"GEMINI_API_KEY":"fake-test-key","JANSETU_POLICY_THRESHOLD":"0.85"})
         self.env.start()

@@ -8,7 +8,7 @@ class GrievanceTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.db = Path(self.tmp.name) / "test.db"
-        self.client = TestClient(create_app(self.db))
+        self.client = TestClient(create_app(self.db,enforce_auth=False))
         self.client.__enter__()
 
     def tearDown(self):
@@ -61,7 +61,7 @@ class GrievanceTests(unittest.TestCase):
 
     def test_persistence(self):
         ticket = self.submit()
-        with TestClient(create_app(self.db)) as second:
+        with TestClient(create_app(self.db,enforce_auth=False)) as second:
             self.assertEqual(second.get(f"/api/tickets/{ticket}").status_code, 200)
 
     def test_distinct_tracking_ids(self):

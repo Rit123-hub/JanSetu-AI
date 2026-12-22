@@ -49,7 +49,7 @@ class DuplicateAPITests(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory()
         self.path=Path(self.temp.name)/"test.sqlite"
-        self.client=TestClient(create_app(self.path))
+        self.client=TestClient(create_app(self.path,enforce_auth=False))
         self.client.__enter__()
         self.env=patch.dict(os.environ,{"GEMINI_API_KEY":"fake-test-key","JANSETU_POLICY_THRESHOLD":"0.85"})
         self.env.start()

@@ -1,0 +1,35 @@
+const fs=require("node:fs"),vm=require("node:vm"),assert=require("node:assert/strict");
+const s=fs.readFileSync("frontend/index.html","utf8").split("<script>",2)[1].split('document.querySelectorAll("[data-page]").forEach(btn=>btn.onclick=')[0];
+const nodes={};
+function el(){let content="";const n={value:"",checked:false,disabled:false,isConnected:true,textContent:"",style:{},classList:{toggle(){}},focus(){},pause(){},removeAttribute(){}};
+ Object.defineProperty(n,"innerHTML",{get:()=>content,set:v=>{content=v;for(const m of v.matchAll(/<([a-z]+)\b([^>]*\bid="([^"]+)"[^>]*)>/g))nodes[m[3]]=el();}});
+ return n;
+}
+const root=el(),ctx={document:{getElementById:id=>id==="main"?root:nodes[id]||null,querySelectorAll:()=>[]},window:{addEventListener(){},confirm:()=>true},navigator:{},setTimeout,clearTimeout,setInterval,clearInterval,console};
+vm.createContext(ctx);vm.runInContext(s,ctx);
+nodes.toast=el();
+ctx.ticket={id:"JS-test",status:"Awaiting review",policy:{eligible:true,restricted:false}};
+ctx.f={ticket_id:"JS-test",status:"Awaiting review",category_id:"C001",priority:"HIGH",department:"Mock Public Works",submitted_at:"2026-12-22T06:00:00+00:00",due_at:"2026-12-27T06:00:00+00:00",sla_days:5,elapsed_days:.1,remaining_hours:117.6,band:"high_risk",predicted_total_days:8.51,breach_score:.727,reason:"Threshold reached",recommendation:"Review only."};
+ctx.state={ticket_id:"JS-test",ticket_status:"Awaiting review",eligible:true,message:"Mock only",pending_duplicate_review:false,allowed_actions:["assign","automate"],order:null,shared_order:null,escalation:null};
+ctx.order={order_id:"WO-test",ticket_id:"JS-test",incident_id:null,department_name:"<script>bad</script>",assignee:"Demo officer",state:"completed",mock_channel:"MOCK-WEBHOOK-D001",due_at:"2026-12-27T06:00:00+00:00",assignment_receipt:{receipt_id:"MOCK-1",status:"SIMULATED_OK"},completion_receipt:{receipt_id:"MOCK-2",status:"SIMULATED_OK"}};
+(async()=>{
+ const eligible=vm.runInContext("actionStateHtml(state)",ctx);
+ assert(eligible.includes("Run mock resolution"));
+ assert(!eligible.includes("Simulate department completion"));
+ ctx.state.pending_duplicate_review=true;
+ assert(vm.runInContext("actionStateHtml(state)",ctx).includes("actionSeparateReview"));
+ ctx.state.eligible=false;
+ assert(!vm.runInContext("actionStateHtml(state)",ctx).includes("data-action-tool"));
+ assert.equal(vm.runInContext("actionPanel(ticket,false)",ctx),"");
+ ctx.state.eligible=true;
+ ctx.state.pending_duplicate_review=false;
+ ctx.state.allowed_actions=[];
+ ctx.state.order=ctx.order;
+ const result=vm.runInContext("actionStateHtml(state)",ctx);
+ assert(result.includes("SIMULATED_OK"));assert(result.includes("MOCK-2"));assert(result.includes("&lt;script&gt;"));assert(!result.includes("<script>"));
+ ctx.data={assigned:0,completed:1,cancelled:0,escalations:[],orders:[ctx.order],withheld_orders:0,runs:2};
+ ctx.fakeAPI=async path=>{assert.equal(path,"/api/actions/overview");return ctx.data};
+ vm.runInContext('api=fakeAPI;page="actions"',ctx);await vm.runInContext("renderActions()",ctx);
+ assert(root.innerHTML.includes("Work orders"));assert(root.innerHTML.includes("SIMULATED_OK"));assert(root.innerHTML.includes("&lt;script&gt;"));
+ console.log("Action UI mock checks passed: allowed actions, pending duplicate gate, protected view, receipt rendering, escaped text, dashboard.");
+})().catch(e=>{console.error(e);process.exitCode=1});

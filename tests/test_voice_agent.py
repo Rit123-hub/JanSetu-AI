@@ -26,7 +26,7 @@ def provider_response(value):
 class VoiceTests(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory()
-        self.client=TestClient(create_app(Path(self.temp.name)/"test.db"))
+        self.client=TestClient(create_app(Path(self.temp.name)/"test.db",enforce_auth=False))
         self.client.__enter__()
         self.env=patch.dict(os.environ,{"GEMINI_API_KEY":"fake-key","GEMINI_MODEL":"gemini-3.5-flash-lite"})
         self.env.start()

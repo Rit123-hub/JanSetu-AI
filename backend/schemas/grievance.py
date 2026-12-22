@@ -16,6 +16,7 @@ class Decision(BaseModel):
     model_config = ConfigDict(extra="forbid")
     action: Literal["resolve", "confirm", "reopen"]
     note: str = Field(default="", max_length=500)
+    verification_code: str = Field(default="",max_length=128,repr=False)
 
 class Event(BaseModel):
     actor: str
@@ -31,3 +32,4 @@ class Ticket(QueueItem):
     complaint: str
     events: list[Event]
     policy: PolicyDecision | None = None
+    verification_code: str | None = Field(default=None,repr=False)

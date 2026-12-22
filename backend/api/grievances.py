@@ -1,14 +1,19 @@
 from fastapi import APIRouter, HTTPException, Request
 from backend.schemas.grievance import Complaint, Decision, QueueItem, Ticket, TicketSubmission
 from backend.services import grievances, policy
+from backend.core import security
+from backend.workflows import orchestrator
 
 router = APIRouter(prefix="/api", tags=["Grievances"])
 
 @router.post("/tickets", status_code=201, response_model=Ticket)
 def create(data: TicketSubmission, request: Request):
     path=request.app.state.database
-    ticket=grievances.create(path, data)
+    ticket=grievances.create(path, data,issue_code=request.app.state.enforce_auth)
     policy.assess(path,ticket["id"],data.policy_consent)
+    if request.app.state.worker_enabled:
+        try:orchestrator.enqueue(path,ticket["id"],source="citizen_submission")
+        except orchestrator.Conflict:pass
     return policy.public_ticket(path,ticket)
 
 @router.get("/queue", response_model=list[QueueItem])
@@ -20,6 +25,8 @@ def queue(request: Request):
 def track(ticket_id: str, request: Request):
     try:
         path=request.app.state.database
+        if request.app.state.enforce_auth and not security.active_session(request) and not security.RANDOM_TICKET.fullmatch(ticket_id):
+            raise HTTPException(404,"Tracking ID not found")
         return policy.public_ticket(path,grievances.get(path,ticket_id))
     except grievances.MissingTicket as exc:
         raise HTTPException(404, str(exc)) from exc
@@ -28,6 +35,8 @@ def track(ticket_id: str, request: Request):
 def decide(ticket_id: str, data: Decision, request: Request):
     try:
         path=request.app.state.database
+        if data.action=="resolve":security.require_officer(request)
+        else:security.verify_citizen(request,ticket_id,data.verification_code)
         if policy.is_restricted(path,ticket_id):
             raise HTTPException(403,"Restricted case requires an authorized human review workflow; this local demo cannot process its resolution.")
         return policy.public_ticket(path,grievances.decide(path,ticket_id,data))
@@ -59,3 +68,23 @@ def seed(request: Request):
 def preview(data: Complaint):
     from backend.agents.intake_preview import preview as make_preview
     return make_preview(data)
+
+@router.get("/tickets/{ticket_id}/progress")
+def progress(ticket_id:str,request:Request):
+    if request.app.state.enforce_auth and not security.active_session(request) and not security.RANDOM_TICKET.fullmatch(ticket_id):
+        raise HTTPException(404,"Tracking ID not found")
+    try:
+        path=request.app.state.database
+        r=orchestrator.latest(path,ticket_id)
+        if policy.is_restricted(path,ticket_id):
+            return {"state":"review","message":"Protected case requires human review."}
+        if not r:return {"state":"pending","message":"Waiting for officer review."}
+        return {"state":r["state"],"message":{
+            "queued":"Your case is queued for local analysis.",
+            "running":"Local analysis in progress.",
+            "completed":"Analysis recorded. Follow your case status for the next update.",
+            "review":"Officer review required before further action.",
+            "error":"Analysis requires officer attention.",
+            "interrupted":"Analysis requires officer attention."
+        }.get(r["state"],"Waiting for review.")}
+    except grievances.MissingTicket:raise HTTPException(404,"Tracking ID not found") from None
