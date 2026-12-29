@@ -327,6 +327,10 @@ def process_next(path):
                 return _finish(path, run, "review", "Policy changed during analysis.")
 
             s = actions.state(path, t)
+            for field in ("evidence_required","evidence_approved"):
+                value=getattr(s,field,None)
+                if type(value) is bool:
+                    active_input[field]=value
             if s.representative_id and s.representative_id != t:
                 action = "apply_shared"
             else:

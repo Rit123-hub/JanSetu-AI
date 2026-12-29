@@ -73,12 +73,13 @@
 .forecast-metrics small{display:block;color:var(--muted);font-size:12px}
 @media(max-width:640px){.forecast-grid,.forecast-metrics{grid-template-columns:1fr}}
 .wf-steps{display:grid;gap:7px;margin:14px 0}.wf-step{display:flex;align-items:center;gap:10px;padding:10px;border:1px solid var(--line);background:white;border-radius:9px}.wf-step div{flex:1;min-width:0}.wf-step small{display:block;color:var(--muted);font-size:12px;margin-top:4px}.wf-number{display:grid;place-items:center;min-width:27px;height:27px;border-radius:50%;background:#e2f2ed;color:#086b64;font-weight:700}.wf-run{padding:15px;border:1px solid var(--line);border-radius:12px;margin-top:12px}.wf-run summary{cursor:pointer;margin-bottom:10px;overflow-wrap:anywhere}.wf-run .headerrow strong{overflow-wrap:anywhere}
+.evidence-photos{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0}.evidence-photo{min-width:0;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#f5f8f6}.evidence-photo strong{display:block;padding:10px 12px}.evidence-photo img{display:block;width:100%;height:200px;object-fit:contain;background:#e6ece8}.evidence-flags{padding-left:20px;margin:8px 0}.evidence-flags li{margin:5px 0}.evidence-form{display:grid;gap:10px}.evidence-form details{padding:10px;border:1px solid var(--line);border-radius:9px}.evidence-form input[type=file]{width:100%}.evidence-form .buttonrow{flex-wrap:wrap}.evidence-checks{display:grid;grid-template-columns:1fr 1fr;gap:8px}.evidence-review{margin-top:14px;border-top:1px solid var(--line);padding-top:12px}@media(max-width:640px){.evidence-photos,.evidence-checks{grid-template-columns:1fr}.evidence-photo img{height:230px}}
 </style></head>
 <body><div class="shell">
 <aside class="sidebar">
 <div class="brand"><div class="brandmark">JS</div><div><strong>JanSetu AI</strong><small>Grievance workspace</small></div></div><hr>
 <div class="navgroup"><div class="navlabel">Citizen services</div><button class="nav active" data-page="home"><span class="navicon">⌂</span>Overview</button><button class="nav" data-page="chat"><span class="navicon">◌</span>Report a problem</button><button class="nav" data-page="track"><span class="navicon">◎</span>Track grievances</button></div>
-<div class="navgroup"><div class="navlabel">Administration</div><button class="nav" data-page="officer"><span class="navicon">▤</span>Officer dashboard</button><button class="nav" data-page="policy"><span class="navicon">⚖</span>Policy rules</button><button class="nav" data-page="memory"><span class="navicon">▦</span>Case memory</button><button class="nav" data-page="duplicates"><span class="navicon">◫</span>Duplicate incidents</button><button class="nav" data-page="predictive"><span class="navicon">↗</span>SLA intelligence</button><button class="nav" data-page="actions"><span class="navicon">▣</span>Action center</button><button class="nav" data-page="workflows"><span class="navicon">⤳</span>Workflow center</button><button class="nav" data-page="security"><span class="navicon">◇</span>Security center</button><button class="nav" data-page="audit"><span class="navicon">≋</span>Audit &amp; agents</button></div>
+<div class="navgroup"><div class="navlabel">Administration</div><button class="nav" data-page="officer"><span class="navicon">▤</span>Officer dashboard</button><button class="nav" data-page="policy"><span class="navicon">⚖</span>Policy rules</button><button class="nav" data-page="memory"><span class="navicon">▦</span>Case memory</button><button class="nav" data-page="duplicates"><span class="navicon">◫</span>Duplicate incidents</button><button class="nav" data-page="predictive"><span class="navicon">↗</span>SLA intelligence</button><button class="nav" data-page="actions"><span class="navicon">▣</span>Action center</button><button class="nav" data-page="evidence"><span class="navicon">▧</span>Field evidence</button><button class="nav" data-page="workflows"><span class="navicon">⤳</span>Workflow center</button><button class="nav" data-page="security"><span class="navicon">◇</span>Security center</button><button class="nav" data-page="audit"><span class="navicon">≋</span>Audit &amp; agents</button></div>
 <div class="sidebarfoot"><strong>Local demo workspace</strong><p>Fictional cases only. Officer access is password-protected. Fictional demo actions only.</p><a href="/docs" target="_blank" rel="noopener">Explore backend APIs ↗</a></div>
 </aside><main class="main">
 <header class="topbar"><div class="crumb">Workspace / <b id="crumb">Overview</b></div><div class="topactions"><span class="status" id="health">Checking server</span><button id="roleButton" class="secondary small">Officer sign in</button><div class="avatar" title="Local demonstration">JS</div></div></header>
@@ -94,7 +95,7 @@ const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&
 const shortId=id=>id.startsWith("JS-DEMO")?id:id.slice(0,11)+"…";
 const tag=s=>'<span class="tag '+({"Awaiting review":"blue","Awaiting confirmation":"amber","Closed":"green","Reopened":"red"}[s]||"")+'">'+esc(s)+'</span>';
 const fmt=stamp=>stamp?esc(stamp+" UTC"):"";
-const labels={home:"Overview",chat:"Report a problem",track:"Track grievances",officer:"Officer dashboard",policy:"Policy rules",memory:"Case memory",duplicates:"Duplicate incidents",predictive:"SLA intelligence",actions:"Action center",workflows:"Workflow center",security:"Security center",audit:"Audit & agents"};
+const labels={home:"Overview",chat:"Report a problem",track:"Track grievances",officer:"Officer dashboard",policy:"Policy rules",memory:"Case memory",duplicates:"Duplicate incidents",predictive:"SLA intelligence",actions:"Action center",evidence:"Field evidence",workflows:"Workflow center",security:"Security center",audit:"Audit & agents"};
 function notify(message,error=false){const el=$("toast");el.textContent=message;el.classList.toggle("fail",error);el.hidden=false;clearTimeout(notify.timer);notify.timer=setTimeout(()=>el.hidden=true,3800)}
 class ConnectionError extends Error {}
 async function api(path,method="GET",body){
@@ -115,7 +116,7 @@ function footer(){return '<div class="metafooter">JanSetu AI · Local developmen
 function kpi(n,label,minor){return '<div class="card stat"><span class="text">'+esc(label)+'</span><span class="number">'+esc(n)+'</span><span class="minor">'+esc(minor)+'</span></div>'}
 function caseTable(tickets,mode){if(!tickets.length)return '<div class="empty">No grievances to display.</div>';return '<div class="tablewrap"><table><thead><tr><th>Tracking ID</th><th>Locality</th><th>Status</th><th></th></tr></thead><tbody>'+tickets.map(t=>'<tr class="'+(mode==="officer"&&officerTicket?.id===t.id?"selected-row":"")+'"><td class="id" title="'+esc(t.id)+'">'+esc(shortId(t.id))+'</td><td>'+esc(t.locality)+'</td><td>'+tag(t.status)+'</td><td><button class="linkbutton" data-case="'+esc(t.id)+'" data-mode="'+mode+'">Open →</button></td></tr>').join("")+'</tbody></table></div>'}
 function connectCases(){document.querySelectorAll("[data-case]").forEach(b=>b.onclick=()=>clickTask(async()=>{const data=await api("/api/tickets/"+encodeURIComponent(b.dataset.case));if(b.dataset.mode==="officer"){officerTicket=data;await renderOfficer()}else{currentTicket=data;remember(data.id);await navigate("track")}}))}
-async function navigate(next){clearVoice();page=next;document.querySelectorAll("[data-page]").forEach(b=>b.classList.toggle("active",b.dataset.page===next));$("crumb").textContent=labels[next];root.innerHTML='<div class="card empty">Loading workspace…</div>';try{if(adminPages.has(next)){const allowed=await refreshRole();if(page!==next)return;if(!allowed){renderLogin(next);return}}if(next==="home")await renderHome();if(next==="chat")await loadChat();if(next==="track")await renderTrack();if(next==="officer")await renderOfficer();if(next==="policy")await renderPolicy();if(next==="memory")await renderMemory();if(next==="duplicates")await renderDuplicates();if(next==="predictive")await renderPredictive();if(next==="actions")await renderActions();if(next==="workflows")await renderWorkflows();if(next==="security")await renderSecurity();if(next==="audit")await renderAudit()}catch(e){root.innerHTML='<div class="card"><h2>Unable to load this view</h2><p>'+esc(e.message)+'</p><button id="retry">Try again</button></div>';$("retry").onclick=()=>navigate(next)}window.scrollTo({top:0,behavior:"instant"})}
+async function navigate(next){clearVoice();page=next;document.querySelectorAll("[data-page]").forEach(b=>b.classList.toggle("active",b.dataset.page===next));$("crumb").textContent=labels[next];root.innerHTML='<div class="card empty">Loading workspace…</div>';try{if(adminPages.has(next)){const allowed=await refreshRole();if(page!==next)return;if(!allowed){renderLogin(next);return}}if(next==="home")await renderHome();if(next==="chat")await loadChat();if(next==="track")await renderTrack();if(next==="officer")await renderOfficer();if(next==="policy")await renderPolicy();if(next==="memory")await renderMemory();if(next==="duplicates")await renderDuplicates();if(next==="predictive")await renderPredictive();if(next==="actions")await renderActions();if(next==="evidence")await renderEvidenceCenter();if(next==="workflows")await renderWorkflows();if(next==="security")await renderSecurity();if(next==="audit")await renderAudit()}catch(e){root.innerHTML='<div class="card"><h2>Unable to load this view</h2><p>'+esc(e.message)+'</p><button id="retry">Try again</button></div>';$("retry").onclick=()=>navigate(next)}window.scrollTo({top:0,behavior:"instant"})}
 async function trackedCases(){const results=await Promise.allSettled(saved().map(id=>api("/api/tickets/"+encodeURIComponent(id))));return results.filter(x=>x.status==="fulfilled").map(x=>x.value)}
 async function renderHome(){const tickets=await trackedCases();if(page!=="home")return;root.innerHTML=heading("Citizen services","Report community issues and stay informed about every update.")+
 '<div class="hero"><div><div class="eyebrow">Public service, made accessible</div><h2>Every grievance deserves a clear path to resolution.</h2><p>Describe a fictional local issue, review your complaint and track its progress until you confirm the outcome.</p><button id="start">Start a new grievance →</button></div><div class="hero-art"><div class="hero-step"><div class="circle">1</div><div><strong>Describe your issue</strong><small>Guided conversational intake</small></div></div><div class="hero-step"><div class="circle">2</div><div><strong>Review &amp; submit</strong><small>Confirm the details before registration</small></div></div><div class="hero-step"><div class="circle">3</div><div><strong>Track &amp; verify</strong><small>Citizen-controlled resolution</small></div></div></div></div>'+
@@ -506,6 +507,122 @@ async function renderPredictive(){
  });
  document.querySelectorAll("[data-sla-ticket]").forEach(b=>b.onclick=()=>clickTask(async()=>{officerTicket=await api("/api/tickets/"+encodeURIComponent(b.dataset.slaTicket));await navigate("officer")}));
 }
+const evidenceFlags={
+ identical_photo:"The before and after files contain identical pixels or bytes.",
+ near_duplicate:"The two images are visually near-identical.",
+ possible_crop:"One view resembles a cropped copy of the other.",
+ previous_exact_reuse:"An identical image has appeared in another evidence role or case cycle.",
+ previous_visual_reuse:"An image resembles recently submitted evidence.",
+ gps_mismatch:"Embedded GPS coordinates are more than 250 m apart.",
+ capture_order_conflict:"Embedded capture times do not show a later after photo.",
+ claimed_order_conflict:"Entered capture times are in the wrong order.",
+ time_claim_conflict:"Entered time differs substantially from embedded time.",
+ after_predates_report:"Embedded after time predates the grievance submission.",
+ claimed_after_predates_report:"Entered after time predates the grievance submission.",
+ missing_exif_time:"One or both photos lack an original EXIF capture timestamp.",
+ time_zone_uncertain:"Embedded time zone is missing or inconsistent.",
+ missing_gps:"GPS is unavailable in one or both photos.",
+ missing_location_claim:"Public site labels are incomplete.",
+ location_label_uncertain:"Entered site labels do not clearly overlap with the reported locality.",
+ unclear_photo:"One or both photos may be low-detail, dark or unclear.",
+ vision_not_available:"No Gemini visual assessment is available.",
+ vision_scene_uncertain:"Gemini did not establish consistent scene and complaint matches.",
+ vision_change_uncertain:"Gemini could not identify a clear visual improvement."
+};
+const evidenceStates={not_required:"Optional",missing:"Evidence required",pending:"Awaiting human review",approved:"Human approved",needs_more:"More evidence required",rejected:"Not accepted",stale:"Review stale"};
+const evidenceRecommendations={replacement_required:"Replacement needed",needs_corroboration:"Needs corroboration",plausible:"Plausible visual change"};
+function evidenceFlagList(flags){
+ return (flags||[]).length?'<ul class="evidence-flags">'+flags.map(f=>'<li>'+esc(evidenceFlags[f]||"Additional review required.")+'</li>').join("")+'</ul>':"<p>None identified by this check.</p>";
+}
+function evidencePanel(ticket,officer){
+ if(!officer||ticket.policy?.restricted)return "";
+ return '<div class="forecast-card"><div class="headerrow"><h3>Field verification & evidence</h3><span class="tag blue">Human review</span></div><p class="muted">Compare the reported issue with before/after photos. Similarity and metadata indicators do not prove fraud or repair.</p><div id="evidenceState" aria-live="polite"><p class="muted">Checking evidence requirements…</p></div><p id="evidenceProgress" role="status" class="muted"></p></div>';
+}
+function evidenceHtml(data,ticketId){
+ const latest=data.latest,report=latest?.report,gate=!!data.required;
+ const path="/api/evidence/tickets/"+encodeURIComponent(ticketId);
+ const current=data.status||"not_required";
+ let html='<div class="headerrow"><span class="tag '+(data.approved?"green":gate?"amber":"blue")+'">'+esc(evidenceStates[current]||current)+'</span><span class="muted">'+(gate?"Resolution gate":"Optional evidence")+'</span></div><p>'+esc(data.message)+'</p>';
+ if(latest&&report){
+  const images=["before","after"].map(side=>'<div class="evidence-photo"><strong>'+esc(side==="before"?"Before":"After")+'</strong><img loading="lazy" src="'+esc(path+"/"+encodeURIComponent(latest.evidence_id)+"/images/"+side)+'" alt="'+esc(side+" evidence photo")+'"></div>').join("");
+  const tone=(report.recommendation==="replacement_required"?"red":report.recommendation==="plausible"?"green":"amber");
+  const vision=report.vision;
+  html+='<div class="headerrow"><strong>Latest submission</strong><span class="tag '+tone+'">'+esc(evidenceRecommendations[report.recommendation]||"Review required")+'</span></div><small class="muted">'+esc(prettyDeadline(latest.created_at))+'</small><div class="evidence-photos">'+images+'</div>'+
+   '<div class="evidence-checks"><div class="value"><small>Photo comparison</small><strong>'+esc({identical:"Identical",near_duplicate:"Near-identical",possible_crop:"Possible crop",distinct:"No close match in pair"}[report.pair_similarity]||"Unavailable")+'</strong></div><div class="value"><small>Embedded GPS</small><strong>'+esc({consistent:"Nearby coordinates",mismatch:"Different coordinates",missing:"Not available"}[report.gps_status]||"Unavailable")+'</strong></div><div class="value"><small>Embedded capture order</small><strong>'+esc({ordered:"Before precedes after",conflict:"Conflicting order",missing:"Missing timestamp",uncertain:"Uncertain time zone"}[report.time_status]||"Unavailable")+'</strong></div><div class="value"><small>Claimed site labels</small><strong>'+esc({overlap:"Text overlaps",uncertain:"Uncertain",not_provided:"Not provided"}[report.location_label_status]||"Unavailable")+'</strong></div></div>'+
+   '<div class="note '+(report.blocking_flags?.length?"warn":"")+'"><strong>Suspicious indicators</strong>'+evidenceFlagList(report.blocking_flags)+'<small>These indicators are reasons to request fresh evidence, not a finding of deception.</small></div>'+
+   '<div class="note"><strong>Uncertainty / missing information</strong>'+evidenceFlagList(report.uncertainty_flags)+'</div>'+
+   (vision?'<div class="note"><strong>Gemini visual comparison · advisory</strong><div class="evidence-checks"><div><small>Scene match</small><strong style="display:block">'+esc(vision.scene_match)+'</strong></div><div><small>Complaint match</small><strong style="display:block">'+esc(vision.complaint_match)+'</strong></div><div><small>Visible change</small><strong style="display:block">'+esc(vision.visible_change.replaceAll("_"," "))+'</strong></div></div><ul class="evidence-flags">'+vision.observations.map(v=>'<li>'+esc(v)+'</li>').join("")+'</ul><p>'+esc(vision.uncertainty)+'</p></div>':'<p class="muted">Gemini comparison: '+esc(({not_requested:"Not requested",unavailable:"Unavailable",skipped_suspicious:"Not sent because suspicious evidence was detected"})[report.vision_status]||"Not available")+'.</p>')+
+   '<small class="muted">EXIF and officer-entered labels can be edited. Exact hashes were checked against stored evidence; visual scan covers recent submissions only.</small>'+
+   ((latest.reviews||[]).length?'<h4>Human review history</h4><ol class="eventlist">'+latest.reviews.map(r=>'<li><strong>'+esc(r.decision.replaceAll("_"," "))+'</strong><small>'+esc(prettyDeadline(r.created_at))+'</small><p>'+esc(r.note)+'</p></li>').join("")+'</ol>':"");
+  if(data.can_upload&&!latest.stale&&latest.review_state==="pending"){
+   html+='<div class="evidence-review"><h4>Review decision</h4><label for="evidenceReviewNote">Reviewer note (minimum 10 characters)</label><textarea id="evidenceReviewNote" maxlength="500" placeholder="Describe what you verified, or what evidence is still needed."></textarea><label class="note"><input id="evidenceConfirmReview" type="checkbox"> I personally reviewed the photos and assessment.</label>'+
+   (report.uncertainty_flags?.length?'<label class="note warn"><input id="evidenceCorroborated" type="checkbox"> I have independent corroboration for the missing or uncertain evidence and described it in my note.</label>':"")+
+   '<div class="buttonrow" style="flex-wrap:wrap">'+(report.blocking_flags?.length?'':'<button type="button" class="small" data-evidence-review="approve">Approve evidence</button>')+'<button type="button" class="secondary small" data-evidence-review="request_more">Request more evidence</button><button type="button" class="danger small" data-evidence-review="reject">Reject evidence</button></div><p class="muted">Review approval alone does not resolve or close the grievance.</p></div>';
+  }
+ }
+ if(data.can_upload)html+='<form id="evidenceForm" class="evidence-form" style="margin-top:14px"><h4>'+ (latest?"Submit replacement photos":"Submit paired photos")+'</h4><label for="fieldBefore">Before photo</label><input id="fieldBefore" type="file" accept="image/jpeg,image/png,image/webp" required><label for="fieldAfter">After photo</label><input id="fieldAfter" type="file" accept="image/jpeg,image/png,image/webp" required><small class="muted">JPG, PNG or WebP; up to 4 MB each. Metadata is checked locally and stripped from stored previews.</small><details><summary>Optional site and time information</summary><label for="fieldBeforeLocation">Before: public locality</label><input id="fieldBeforeLocation" maxlength="120" placeholder="Public site only"><label for="fieldAfterLocation">After: public locality</label><input id="fieldAfterLocation" maxlength="120" placeholder="Public site only"><label for="fieldBeforeTime">Before: claimed time</label><input id="fieldBeforeTime" type="datetime-local"><label for="fieldAfterTime">After: claimed time</label><input id="fieldAfterTime" type="datetime-local"><small class="muted">Entered times and labels are officer claims, not authenticated capture data.</small></details><label class="note"><input id="fieldFictional" type="checkbox" required> These are fictional/demo photos with no faces, private addresses, vehicle plates or other identifiers.</label><label class="note"><input id="fieldVision" type="checkbox"> Optionally send metadata-stripped images and fictional complaint facts to Gemini for visual comparison.</label><button id="evidenceSubmit" type="submit">Analyze paired evidence</button></form>';
+ return html;
+}
+function evidenceBase64(file){
+ return new Promise((resolve,reject)=>{
+  if(!file||file.size>4*1024*1024){reject(new Error("Select a photo no larger than 4 MB."));return}
+  const reader=new FileReader();
+  reader.onerror=()=>reject(new Error("Unable to read the selected photo."));
+  reader.onload=()=>resolve(String(reader.result).split(",",2)[1]);
+  reader.readAsDataURL(file);
+ });
+}
+async function bindEvidence(ticket){
+ const box=$("evidenceState"),progress=$("evidenceProgress");if(!box)return;
+ const path="/api/evidence/tickets/"+encodeURIComponent(ticket.id);
+ function paint(data){
+  if(!box.isConnected)return;
+  box.innerHTML=evidenceHtml(data,ticket.id);
+  if(data.required&&!data.approved&&$("resolve")){$("resolve").disabled=true;$("resolve").title="Human evidence approval is required.";}
+  const form=$("evidenceForm");
+  if(form)form.onsubmit=e=>{e.preventDefault();clickTask(async()=>{
+   const submit=$("evidenceSubmit");
+   if(!$("fieldFictional").checked){notify("Confirm fictional-data consent first.",true);return}
+   if(!window.confirm("Submit these two fictional photos for local evidence screening?"))return;
+   submit.disabled=true;progress.textContent="Checking images, reuse indicators and available metadata…";
+   try{
+    const [before_base64,after_base64]=await Promise.all([evidenceBase64($("fieldBefore").files[0]),evidenceBase64($("fieldAfter").files[0])]);
+    const time=id=>$(id).value?new Date($(id).value).toISOString():"";
+    const result=await api(path,"POST",{before_base64,after_base64,fictional_only:true,vision_consent:$("fieldVision").checked,before_location:$("fieldBeforeLocation").value,before_captured_at:time("fieldBeforeTime"),after_location:$("fieldAfterLocation").value,after_captured_at:time("fieldAfterTime")});
+    if(page==="officer"&&officerTicket?.id===ticket.id&&box.isConnected){officerTicket=await api("/api/tickets/"+encodeURIComponent(ticket.id));await renderOfficer();}
+    else paint(result);
+    notify("Evidence screening recorded. Human review required.");
+   }catch(error){if(progress.isConnected)progress.textContent=error.message;throw error}
+   finally{if(submit.isConnected)submit.disabled=false}
+  })};
+  box.querySelectorAll("[data-evidence-review]").forEach(button=>button.onclick=()=>clickTask(async()=>{
+   if(!$("evidenceConfirmReview").checked){notify("Confirm personal human review first.",true);return}
+   const note=$("evidenceReviewNote").value.trim();if(note.length<10){notify("Enter a substantive review note.",true);return}
+   const decision=button.dataset.evidenceReview;
+   if(!window.confirm("Record human evidence review? This does not close the case."))return;
+   button.disabled=true;
+   try{
+    const result=await api(path+"/"+encodeURIComponent(data.latest.evidence_id)+"/review","POST",{decision,note,confirm:true,corroborated:!!$("evidenceCorroborated")?.checked});
+    if(page==="officer"&&officerTicket?.id===ticket.id&&box.isConnected){officerTicket=await api("/api/tickets/"+encodeURIComponent(ticket.id));await renderOfficer();}
+    else paint(result);
+    notify(result.message);
+   }catch(error){if(progress.isConnected)progress.textContent=error.message;throw error}
+   finally{if(button.isConnected)button.disabled=false}
+  }));
+ }
+ try{paint(await api(path))}
+ catch(error){if(box.isConnected)box.innerHTML='<div class="note warn">'+esc(error.message)+'</div>';if(ticket.policy?.evidence_mode==="before_after"&&$("resolve"))$("resolve").disabled=true;}
+}
+async function renderEvidenceCenter(){
+ const data=await api("/api/evidence/overview");if(page!=="evidence")return;
+ const counts=data.counts||{},items=data.items||[];
+ root.innerHTML=heading("Field evidence","Extension 04 · Paired photo screening and human review.",'<button id="refreshEvidence" class="secondary small">Refresh</button>')+
+ '<div class="grid four">'+kpi(counts.missing||0,"Evidence required","Pair not yet submitted")+kpi(counts.pending||0,"Awaiting review","Human review required")+kpi((counts.needs_more||0)+(counts.rejected||0)+(counts.stale||0),"Needs new evidence","Replacement or fresh assessment")+kpi(counts.approved||0,"Human approved","Not a closure decision")+'</div>'+
+ '<div class="section card table-card"><div class="tabletitle"><h2>Evidence review queue</h2><span class="tag blue">Officer only</span></div>'+
+ (items.length?'<div class="tablewrap"><table><thead><tr><th>Grievance</th><th>Evidence status</th><th>Screening recommendation</th><th>Submitted</th><th></th></tr></thead><tbody>'+items.map(r=>'<tr><td class="id">'+esc(shortId(r.ticket_id))+'<br><small>'+esc(r.category_id)+'</small></td><td><span class="tag '+(r.approved?"green":"amber")+'">'+esc(evidenceStates[r.status]||r.status)+'</span></td><td>'+esc(evidenceRecommendations[r.recommendation]||"Awaiting photos")+'</td><td>'+esc(r.created_at?prettyDeadline(r.created_at):"—")+'</td><td><button class="linkbutton" data-evidence-ticket="'+esc(r.ticket_id)+'">Open case →</button></td></tr>').join("")+'</tbody></table></div>':'<div class="empty">No routine open cases currently require field evidence.</div>')+'</div>'+footer();
+ $("refreshEvidence").onclick=()=>clickTask(renderEvidenceCenter);
+ document.querySelectorAll("[data-evidence-ticket]").forEach(b=>b.onclick=()=>clickTask(async()=>{officerTicket=await api("/api/tickets/"+encodeURIComponent(b.dataset.evidenceTicket));await navigate("officer")}));
+}
 const actionLabels={assign:"Create mock work order",complete:"Simulate department completion",automate:"Run mock resolution",apply_shared:"Apply shared mock completion",escalate:"Record mock escalation",cancel:"Cancel mock work order"};
 function actionPanel(ticket,officer){
  if(!officer)return "";
@@ -533,6 +650,7 @@ async function bindActions(ticket){
   if(!box.isConnected)return;
   box.innerHTML=actionStateHtml(s);
   if($("openActionCenter"))$("openActionCenter").onclick=()=>navigate("actions");
+  if(s.evidence_required&&!s.evidence_approved&&$("resolve")){$("resolve").disabled=true;$("resolve").title="Human evidence approval is required."; }
   if(s.order?.state==="assigned"&&$("resolve")){$("resolve").disabled=true;$("resolve").title="Complete or cancel the assigned mock work order first";}
   box.querySelectorAll("[data-action-tool]").forEach(b=>b.onclick=()=>clickTask(async()=>{
    const action=b.dataset.actionTool;
@@ -572,7 +690,7 @@ function actionAuditHtml(runs,count){
  return '<div class="section card table-card"><div class="tabletitle"><h2>Action Agent decisions</h2><span class="tag">'+esc(count)+' recorded</span></div>'+(runs.length?'<div class="tablewrap"><table><thead><tr><th>Case / run</th><th>Tool / actor</th><th>Decision</th><th>Receipt</th><th>Latency / UTC</th></tr></thead><tbody>'+runs.map(r=>'<tr><td class="id">'+esc(shortId(r.ticket_id))+'<br><small>'+esc(shortId(r.run_id))+'</small></td><td>'+esc(r.tool)+'<br><small>'+esc(r.actor)+'</small></td><td><span class="tag '+(["success","reused"].includes(r.status)?"green":"amber")+'">'+esc(r.status)+'</span><br><small>'+esc(r.decision)+'</small><br><small>'+esc(r.rule_codes.join(", "))+'</small></td><td>'+esc(r.receipt_id||"—")+'</td><td>'+esc(r.latency_ms)+' ms<br><small>'+esc(r.timestamp)+'</small></td></tr>').join("")+'</tbody></table></div>':'<div class="empty">No action executions recorded.</div>')+'</div>';
 }
 
-const adminPages=new Set(["officer","policy","memory","duplicates","predictive","actions","audit","workflows","security"]);
+const adminPages=new Set(["officer","policy","memory","duplicates","predictive","actions","audit","workflows","security","evidence"]);
 let access={authenticated:false,configured:false},loginTarget="officer",workflowRefreshTimer=null;
 const citizenCodes=new Map();
 function saveCode(id,code){
@@ -668,7 +786,7 @@ function livePolicyPanel(ticket,officer){
  (open&&missing.length?'<p class="note">Please provide only these missing or invalid details. Your grievance and original submission date are preserved.</p><form id="policyFollowup">'+missing.map((field,i)=>'<label for="pf'+i+'">'+esc(field.prompt)+'</label>'+((field.type==="enum"||field.type==="boolean")?'<select id="pf'+i+'"><option value="">Select an answer</option>'+((field.type==="boolean")?['true','false']:field.constraint.split("|")).map(v=>'<option value="'+esc(v)+'">'+esc(field.type==="boolean"?(v==="true"?"Yes":"No"):v)+'</option>').join("")+'</select>':'<input id="pf'+i+'" type="'+(field.type==="integer"?'number':'text')+'" '+(field.type==="integer"?'step="1"':'maxlength="500"')+' placeholder="'+esc(field.constraint||"Enter answer")+'">')).join("")+(!officer?'<label for="followupCode">Private verification code</label><input id="followupCode" type="password" value="'+esc(savedCode(ticket.id))+'" autocomplete="off">':'')+'<button type="submit" style="margin-top:10px">Save missing details</button></form>':'')+'</div>';
 }
 
-function detail(ticket,mode){if(!ticket)return '<div class="empty">Open a grievance to see its details and history.</div>';const officer=mode==="officer",canResolve=officer&&!ticket.policy?.restricted&&["Awaiting review","Reopened"].includes(ticket.status),canVerify=!officer&&!ticket.policy?.restricted&&ticket.status==="Awaiting confirmation";return '<div class="headerrow"><h2 class="detailtitle">Case details</h2>'+tag(ticket.status)+'</div><span class="ticket-id">'+esc(ticket.id)+'</span><button id="copyid" class="secondary small">Copy tracking ID</button><div class="section"><h3>'+esc(ticket.locality)+'</h3><div class="casebody">'+esc(ticket.complaint)+'</div></div>'+safetyNotice(ticket.security_notice)+(officer?workflowPanel(ticket):'<div id="citizenProgress" class="note">Checking analysis status…</div>'+verificationPanel(ticket))+policyPanel(ticket,officer)+livePolicyPanel(ticket,officer)+(officer?memoryPanel(ticket):"")+duplicatePanel(ticket,officer)+forecastPanel(ticket,officer)+actionPanel(ticket,officer)+'<h2>Case history</h2><ol class="eventlist">'+ticket.events.map(event=>'<li><strong>'+esc(event.actor)+'</strong><small>'+fmt(event.created)+'</small><p>'+esc(event.note)+'</p></li>').join("")+'</ol>'+
+function detail(ticket,mode){if(!ticket)return '<div class="empty">Open a grievance to see its details and history.</div>';const officer=mode==="officer",canResolve=officer&&!ticket.policy?.restricted&&["Awaiting review","Reopened"].includes(ticket.status),canVerify=!officer&&!ticket.policy?.restricted&&ticket.status==="Awaiting confirmation";return '<div class="headerrow"><h2 class="detailtitle">Case details</h2>'+tag(ticket.status)+'</div><span class="ticket-id">'+esc(ticket.id)+'</span><button id="copyid" class="secondary small">Copy tracking ID</button><div class="section"><h3>'+esc(ticket.locality)+'</h3><div class="casebody">'+esc(ticket.complaint)+'</div></div>'+safetyNotice(ticket.security_notice)+(officer?workflowPanel(ticket):'<div id="citizenProgress" class="note">Checking analysis status…</div>'+verificationPanel(ticket))+policyPanel(ticket,officer)+livePolicyPanel(ticket,officer)+(officer?memoryPanel(ticket):"")+duplicatePanel(ticket,officer)+forecastPanel(ticket,officer)+evidencePanel(ticket,officer)+actionPanel(ticket,officer)+'<h2>Case history</h2><ol class="eventlist">'+ticket.events.map(event=>'<li><strong>'+esc(event.actor)+'</strong><small>'+fmt(event.created)+'</small><p>'+esc(event.note)+'</p></li>').join("")+'</ol>'+
 (canResolve?'<div class="section"><label for="resolution">Resolution note</label><textarea id="resolution" maxlength="500" placeholder="Record fictional repair or action taken."></textarea><button id="resolve" style="margin-top:10px">Send for citizen verification</button></div>':canVerify?'<div class="note">Review the officer update. Confirm closure only if the issue has been resolved.</div><label for="verifyCode">Private verification code</label><input type="password" id="verifyCode" value="'+esc(savedCode(ticket.id))+'" placeholder="Enter your verification code" autocomplete="off"><div class="casebuttons"><button id="confirm">Confirm resolution</button><button id="reopen" class="danger">Still unresolved</button></div>':"")}
 function detailBindings(ticket,mode){if(!ticket)return;
  if($("policyFollowup"))$("policyFollowup").onsubmit=e=>{e.preventDefault();clickTask(async()=>{
@@ -677,7 +795,7 @@ function detailBindings(ticket,mode){if(!ticket)return;
    const value=await api("/api/tickets/"+encodeURIComponent(ticket.id)+"/policy-details","POST",{taluka,answers,verification_code:$("followupCode")?.value||""});
    if(mode==="officer"){officerTicket=value;await renderOfficer()}else{currentTicket=value;await renderTrack()}notify("Existing grievance details updated.");
  })};
-bindMemory(ticket);if(mode!=="officer")bindCitizenProgress(ticket);if(mode==="officer"){bindDuplicate(ticket);bindForecast(ticket);bindActions(ticket);bindWorkflow(ticket);}else if($("copyVerification"))$("copyVerification").onclick=async()=>{try{await navigator.clipboard.writeText(savedCode(ticket.id));notify("Verification code copied. Keep it private.")}catch{notify("Clipboard unavailable.",true)}};
+bindMemory(ticket);if(mode!=="officer")bindCitizenProgress(ticket);if(mode==="officer"){bindDuplicate(ticket);bindForecast(ticket);bindEvidence(ticket);bindActions(ticket);bindWorkflow(ticket);}else if($("copyVerification"))$("copyVerification").onclick=async()=>{try{await navigator.clipboard.writeText(savedCode(ticket.id));notify("Verification code copied. Keep it private.")}catch{notify("Clipboard unavailable.",true)}};
  if($("showVerification"))$("showVerification").onclick=()=>{const input=$("privateCode");input.hidden=!input.hidden;input.type=input.hidden?"password":"text";$("showVerification").textContent=input.hidden?"Show code":"Hide code"};
  if($("runPolicy")){
    const button=$("runPolicy"),check=$("reviewPolicyConsent"),status=$("policyProgress");

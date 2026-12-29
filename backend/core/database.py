@@ -124,6 +124,24 @@ CREATE TABLE IF NOT EXISTS security_events (
  created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS security_ticket_idx ON security_events(ticket);
+CREATE TABLE IF NOT EXISTS evidence_submissions (
+ id TEXT PRIMARY KEY, ticket TEXT NOT NULL REFERENCES tickets(id),
+ policy_run_id TEXT NOT NULL, cycle_seq INTEGER NOT NULL,
+ review_state TEXT NOT NULL CHECK(review_state IN ('pending','approved','needs_more','rejected')),
+ created_at TEXT NOT NULL, report TEXT NOT NULL,
+ before_raw_sha TEXT NOT NULL, after_raw_sha TEXT NOT NULL,
+ before_pixel_sha TEXT NOT NULL, after_pixel_sha TEXT NOT NULL,
+ before_preview BLOB NOT NULL, after_preview BLOB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS evidence_ticket_idx ON evidence_submissions(ticket,cycle_seq);
+CREATE INDEX IF NOT EXISTS evidence_before_sha_idx ON evidence_submissions(before_raw_sha,before_pixel_sha);
+CREATE INDEX IF NOT EXISTS evidence_after_sha_idx ON evidence_submissions(after_raw_sha,after_pixel_sha);
+CREATE TABLE IF NOT EXISTS evidence_reviews (
+ seq INTEGER PRIMARY KEY, evidence_id TEXT NOT NULL REFERENCES evidence_submissions(id),
+ decision TEXT NOT NULL CHECK(decision IN ('approve','request_more','reject')),
+ note TEXT NOT NULL, corroborated INTEGER NOT NULL CHECK(corroborated IN (0,1)),
+ created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS monitor_cycles (
  id TEXT PRIMARY KEY, created TEXT NOT NULL, payload TEXT NOT NULL
 );

@@ -60,6 +60,8 @@ INPUT_RULES = {
         "duplicate_candidates_found": bool,
         "policy_snapshot_consistent": bool,
         "mock_action_mode": ("apply_shared", "automate"),
+        "evidence_required": bool,
+        "evidence_approved": bool,
     },
 }
 

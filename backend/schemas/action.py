@@ -68,6 +68,9 @@ class ActionState(BaseModel):
     eligible:bool
     message:str
     pending_duplicate_review:bool=False
+    evidence_required:bool=False
+    evidence_approved:bool=False
+    evidence_status:str="not_required"
     allowed_actions:list[str]=Field(default_factory=list)
     order:WorkOrder|None=None
     shared_order:WorkOrder|None=None
