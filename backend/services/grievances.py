@@ -3,6 +3,8 @@ from uuid import uuid4
 
 from backend.core.database import transaction
 from backend.schemas.grievance import Complaint, Decision
+from backend.core import input_guard
+from backend.services import security_audit
 
 class MissingTicket(Exception):
     pass
@@ -34,16 +36,22 @@ def _view(db, ticket_id):
 
 def create(path: Path, data: Complaint, *, issue_code=False):
     ticket_id = "JS-" + uuid4().hex
+    complaint = input_guard.screen(data.complaint)
+    locality = input_guard.screen(data.locality)
     with transaction(path, write=True) as db:
         db.execute(
             "INSERT INTO tickets(id,locality,complaint,status) VALUES (?,?,?,'Awaiting review')",
-            (ticket_id, data.locality, data.complaint),
+            (ticket_id, locality.redacted, complaint.redacted),
         )
         db.execute(
             "INSERT INTO events(ticket,actor,note) VALUES (?,'Citizen','Complaint submitted')",
             (ticket_id,),
         )
+        security_audit.record(db, "citizen_report", set(complaint.reasons) | set(locality.reasons),
+                              private=complaint.private or locality.private, ticket=ticket_id)
         result=_view(db,ticket_id)
+        from backend.services import live_policy
+        live_policy.set_context(db,result,getattr(data,"taluka",None),getattr(data,"answers",{}))
         if issue_code:
             from backend.core.security import issue_citizen_token
             result["verification_code"]=issue_citizen_token(db,ticket_id)
@@ -63,13 +71,21 @@ def queue(path: Path):
 
 def decide(path: Path, ticket_id: str, data: Decision):
     allowed, target, actor = TRANSITIONS[data.action]
-    note = data.note.strip()
+    note = input_guard.redact(data.note).strip()
     if data.action == "resolve" and not note:
         raise ResolutionNoteRequired("Enter a resolution note")
     with transaction(path, write=True) as db:
         current = _view(db, ticket_id)
         if db.execute("SELECT 1 FROM policy_runs WHERE ticket=? AND restricted=1 LIMIT 1",(ticket_id,)).fetchone():
             raise RestrictedCase("Restricted case requires authorized human review.")
+        if data.action in ("resolve","confirm"):
+            from backend.services.memory import _policy_snapshot
+            current_policy,_ = _policy_snapshot(db,ticket_id)
+            if current_policy and current_policy.policy_version!="V1":
+                if current_policy.missing_fields:
+                    raise InvalidTransition("Required policy details are missing or invalid.")
+                if current_policy.evidence_mode=="before_after":
+                    raise InvalidTransition("Paired before/after evidence and human review are required; evidence workflow is Extension 04.")
         if data.action=="resolve" and db.execute("SELECT 1 FROM work_orders WHERE ticket=? AND state='assigned'",(ticket_id,)).fetchone():
             raise InvalidTransition("An assigned mock work order exists. Complete or cancel it before manual resolution.")
         if data.action=="confirm":
@@ -78,7 +94,7 @@ def decide(path: Path, ticket_id: str, data: Decision):
                 from backend.services.memory import _policy_snapshot,_eligible
                 from backend.services import datasets
                 try:
-                    ds=datasets.load_datasets()
+                    ds=datasets.load_datasets(db=db)
                     p,hidden=_policy_snapshot(db,ticket_id)
                     if not _eligible(p,hidden,ds):
                         raise RestrictedCase("Current policy approval required to confirm a mock resolution.")

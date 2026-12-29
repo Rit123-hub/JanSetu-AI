@@ -18,8 +18,8 @@ BLOCK=agent.ActionBlocked
 def now():return datetime.now(timezone.utc).isoformat()
 
 
-def _dataset():
-    try:return datasets.load_datasets()
+def _dataset(path=None,db=None):
+    try:return datasets.load_datasets(path=path,db=db)
     except datasets.DatasetError:return None
 
 
@@ -122,6 +122,9 @@ def _state(db,ticket_id,ds):
             allowed.append("escalate")
     else:
         message="No new actions while awaiting citizen verification or after closure."
+    if p.evidence_mode != "original":
+        allowed=[a for a in allowed if a not in ("complete","automate","apply_shared")]
+        message="Current policy requires paired before/after evidence." if p.evidence_mode=="before_after" else "Current policy requires an officer work note."
     pending=t["status"] in ACTIVE and _pending_duplicates(db,ticket_id,ds)
     return ActionState(ticket_id=ticket_id,ticket_status=t["status"],eligible=True,message=message,pending_duplicate_review=pending,
         allowed_actions=allowed,order=order.model_copy(update={"incident_id":None}) if order and order.incident_id!=gid else order,shared_order=shared,incident_id=gid,representative_id=rep,
@@ -129,7 +132,7 @@ def _state(db,ticket_id,ds):
 
 
 def state(path,ticket_id):
-    with transaction(path) as db:return _state(db,ticket_id,_dataset())
+    with transaction(path) as db:return _state(db,ticket_id,_dataset(db=db))
 
 
 def _log(db,ticket,action,status,reason,p,start,*,order=None,esc=None,receipt=None):
@@ -193,7 +196,7 @@ def _complete(db,ticket,p,order,plan,gid,start):
 def execute(path,ticket_id,data,*,expected_policy_run_id=None):
     start=time.monotonic()
     with transaction(path,write=True) as db:
-        t=_ticket(db,ticket_id);ds=_dataset();p=_policy(db,ticket_id,ds)
+        t=_ticket(db,ticket_id);ds=_dataset(db=db);p=_policy(db,ticket_id,ds)
         runs=[]
         # Savepoint allows a complete automation attempt to roll back partial
         # writes while retaining the blocked-attempt audit.
@@ -254,7 +257,7 @@ def execute(path,ticket_id,data,*,expected_policy_run_id=None):
 
 
 def overview(path):
-    ds=_dataset()
+    ds=_dataset(path=path)
     with transaction(path) as db:
         orders=[];withheld=0
         for row in db.execute("SELECT payload FROM work_orders ORDER BY rowid DESC"):
@@ -276,7 +279,7 @@ def overview(path):
 
 
 def audit(path):
-    ds=_dataset()
+    ds=_dataset(path=path)
     with transaction(path) as db:
         result=[]
         for row in db.execute("SELECT payload FROM action_runs ORDER BY rowid DESC LIMIT 100"):

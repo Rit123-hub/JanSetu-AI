@@ -78,6 +78,8 @@ class FinalIntegration(unittest.TestCase):
         self.queue(t);r=orchestrator.process_next(self.db)
         self.assertEqual(r["state"],"completed",r)
         self.assertEqual(r["steps"][-1]["status"],"complete")
+        self.assertTrue(r["steps"][-1]["output_summary"]["citizen_confirmation_required"])
+        self.assertEqual(r["steps"][-1]["output_summary"]["mock_work_order_state"],"completed")
         self.assertEqual(self.get(t)["status"],"Awaiting confirmation")
         self.assertEqual(self.client.get("/api/actions/overview").json()["completed"],1)
         self.client.post("/api/auth/logout")
@@ -87,6 +89,9 @@ class FinalIntegration(unittest.TestCase):
         t=self.ticket("C017")["id"];self.queue(t)
         r=orchestrator.process_next(self.db);self.assertEqual(r["state"],"review")
         self.assertEqual([s["status"] for s in r["steps"]][2:],["skipped"]*4)
+        for step in r["steps"][2:]:
+            self.assertEqual(step["input_summary"]["processing"],"not_run")
+            self.assertEqual(step["output_summary"]["reason"],"policy_review_required")
         a=self.ticket()["id"];self.ticket()
         self.queue(a);r=orchestrator.process_next(self.db)
         self.assertEqual(r["steps"][3]["status"],"review")
@@ -101,12 +106,30 @@ class FinalIntegration(unittest.TestCase):
         v=monitor.cycle(self.db);self.assertEqual(v["state"],"ok");self.assertEqual(v["monitored"],1)
         self.assertEqual(self.get(t)["status"],"Awaiting review")
         self.assertFalse(langfuse.export_next(self.db))
-        with patch.dict(os.environ,{"JANSETU_LANGFUSE_EXPORT":"1","LANGFUSE_PUBLIC_KEY":"pk-lf-test","LANGFUSE_SECRET_KEY":"sk-lf-test"}):
+        with patch.dict(os.environ,{"JANSETU_LANGFUSE_EXPORT":"1","LANGFUSE_PROJECT_ID":"project-test","LANGFUSE_SECRET_KEY":"sk-lf-test"}):
             with patch("backend.observability.langfuse.httpx.post",return_value=httpx.Response(200,request=httpx.Request("POST","https://cloud.langfuse.com"),json={})) as call:
                 self.assertTrue(langfuse.export_next(self.db))
                 data=call.call_args.kwargs["json"];spans=data["resourceSpans"][0]["scopeSpans"][0]["spans"]
-                self.assertEqual(len(spans),7);self.assertEqual(spans[1]["parentSpanId"],spans[0]["spanId"])
-                for secret in (t,"UNIQUE_TEST_TEXT","Demo Ward","fake-test-key","pk-lf-test","sk-lf-test"):
+                self.assertEqual(len(spans),7)
+                self.assertEqual(call.call_args.kwargs["headers"]["langfuse-project-id"],"project-test")
+                self.assertEqual(call.call_args.kwargs["headers"]["x-langfuse-ingestion-version"],"4")
+                for n, span in enumerate(spans):
+                    attrs={a["key"]:a["value"]["stringValue"] for a in span["attributes"]}
+                    self.assertEqual(attrs["langfuse.observation.type"],"span" if n==0 else "agent")
+                    self.assertTrue(json.loads(attrs["langfuse.observation.input"]))
+                    output=json.loads(attrs["langfuse.observation.output"])
+                    self.assertEqual(output["status"],r["state"] if n==0 else r["steps"][n-1]["status"])
+                    if n:
+                        self.assertEqual(span["parentSpanId"],spans[0]["spanId"])
+                        self.assertEqual(span["traceId"],spans[0]["traceId"])
+                self.assertEqual(len({s["spanId"] for s in spans}),7)
+                self.assertFalse(r["steps"][0]["output_summary"]["new_llm_call"])
+                self.assertIsInstance(r["steps"][2]["output_summary"]["evidence_count"], int)
+                self.assertIn(r["steps"][2]["output_summary"]["search_engine"], ("FAISS IndexFlatIP", "NumPy exact cosine"))
+                self.assertIsInstance(r["steps"][3]["output_summary"]["records_compared"], int)
+                self.assertIn(r["steps"][4]["output_summary"]["sla_alert_band"], ("overdue","due_soon","high_risk","monitor","unscored"))
+                self.assertFalse(r["steps"][5]["output_summary"]["mock_execution_attempted"])
+                for secret in (t,"UNIQUE_TEST_TEXT","Demo Ward","fake-test-key","project-test","sk-lf-test"):
                     self.assertNotIn(secret,json.dumps(data))
                 self.assertEqual(self.client.get("/api/workflows/monitor").json()["export"]["counts"]["sent"],1)
     def test_export_failure_retry_stable_span_ids_and_progress_privacy(self):
@@ -114,7 +137,7 @@ class FinalIntegration(unittest.TestCase):
         r=orchestrator.process_next(self.db)
         first=langfuse.payload(r);second=langfuse.payload(r)
         self.assertEqual(first,second)
-        with patch.dict(os.environ,{"JANSETU_LANGFUSE_EXPORT":"1","LANGFUSE_PUBLIC_KEY":"pk-lf-test","LANGFUSE_SECRET_KEY":"sk-lf-test"}):
+        with patch.dict(os.environ,{"JANSETU_LANGFUSE_EXPORT":"1","LANGFUSE_PROJECT_ID":"project-test","LANGFUSE_SECRET_KEY":"sk-lf-test"}):
             with patch("backend.observability.langfuse.httpx.post",side_effect=httpx.ConnectError("no network")):
                 self.assertFalse(langfuse.export_next(self.db))
             self.assertEqual(self.client.get("/api/workflows/monitor").json()["export"]["counts"]["failed"],1)

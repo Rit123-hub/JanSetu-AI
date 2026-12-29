@@ -45,3 +45,6 @@ class IntakeResponse(BaseModel):
     category_hint: str
     review: str
     reply: str
+    security_notice: dict[str, bool] = Field(default_factory=dict)
+    safe_message: str = ""
+    provider_called: bool = True

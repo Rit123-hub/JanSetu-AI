@@ -8,6 +8,9 @@ from backend.agents import intake_agent as agent
 from backend.agents import voice_agent
 from backend.schemas.voice import VoiceRequest, VoiceResponse, MAX_REQUEST_BYTES
 from backend.core.database import transaction
+from backend.core import input_guard
+from backend.services import security_audit
+from backend.schemas.intake import IntakeExtraction
 from backend.schemas.intake import IntakeRequest, IntakeResponse
 
 router = APIRouter(prefix="/api/intake", tags=["Intake Agent"])
@@ -37,17 +40,40 @@ def converse(data: IntakeRequest, request: Request):
     start = time.monotonic()
     outcome = "error"
     try:
-        extracted = agent.gemini_extract(data,key,model)
+        user_screens = [input_guard.screen(m.text) for m in data.messages if m.role == "user"]
+        all_screens = [input_guard.screen(m.text) for m in data.messages]
+        reasons = {r for screened in all_screens for r in screened.reasons}
+        private = any(screened.private for screened in all_screens)
+        security_audit.add(request.app.state.database, "intake_chat", reasons, private=private)
+        if reasons and not any(input_guard.usable(screened.text) for screened in user_screens):
+            outcome = "not_attempted"
+            extracted = IntakeExtraction(complaint="",locality="",duration="",category_hint="",
+                sensitivity_hint="unknown",assistant_reply=agent.QUESTIONS[data.language]["complaint"])
+        else:
+            extracted = agent.gemini_extract(data,key,model)
+        output_screens = [input_guard.screen(v) for v in extracted.model_dump().values()]
+        output_reasons = {r for screened in output_screens for r in screened.reasons}
+        if agent.UNSUITABLE_REPLY.search(extracted.assistant_reply):
+            output_reasons.add("untrusted_model_output")
+        security_audit.add(request.app.state.database, "model_output", output_reasons,
+                           private=any(screened.private for screened in output_screens))
         result = agent.build_response(extracted,data.language,run_id,model,int((time.monotonic()-start)*1000))
-        outcome = "success"
-        return result
+        if outcome != "not_attempted":
+            outcome = "success"
+        return result.model_copy(update={
+            "security_notice": {"instructions_blocked": bool(reasons or output_reasons),
+                                "private_details_masked": private or any(s.private for s in output_screens)},
+            "safe_message": user_screens[-1].redacted,
+            "provider_called": outcome != "not_attempted",
+        })
     except agent.IntakeError as exc:
         raise HTTPException(exc.status,str(exc)) from None
     finally:
         # No model text, prompts, citizen details, keys, or provider error bodies are recorded.
-        with transaction(request.app.state.database, write=True) as db:
-            db.execute("INSERT INTO intake_runs(id,model,status,latency_ms) VALUES (?,?,?,?)",
-                       (run_id,model,outcome,int((time.monotonic()-start)*1000)))
+        if outcome != "not_attempted":
+            with transaction(request.app.state.database, write=True) as db:
+                db.execute("INSERT INTO intake_runs(id,model,status,latency_ms) VALUES (?,?,?,?)",
+                           (run_id,model,outcome,int((time.monotonic()-start)*1000)))
 
 
 @router.post("/transcribe", response_model=VoiceResponse,
@@ -81,6 +107,8 @@ async def transcribe(request: Request):
     outcome = "error"
     try:
         result = await run_in_threadpool(voice_agent.transcribe, data, key, model)
+        screened = input_guard.screen(result.transcript)
+        await run_in_threadpool(security_audit.add, request.app.state.database, "voice_transcript", screened.reasons, private=screened.private)
         outcome = "success"
         return VoiceResponse(run_id=run_id, model=model, latency_ms=int((time.monotonic()-start)*1000),
                              transcript=result.transcript, has_speech=result.has_speech)

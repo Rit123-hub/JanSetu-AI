@@ -7,6 +7,7 @@ from uuid import uuid4
 import httpx
 from pydantic import ValidationError
 from backend.agents import intake_agent
+from backend.core import input_guard
 from backend.schemas.policy import Classification, PolicyDecision
 from backend.services.datasets import load_datasets, DatasetError
 
@@ -26,7 +27,7 @@ def classify(complaint, locality, master, key, model, *, post=None):
     post=post or httpx.post
     catalogue=[{"category_id":r.category_id,"category":r.category,"subcategory":r.subcategory,
                 "sensitive":r.sensitive,"identity_hiding":r.identity_hiding} for r in master.values()]
-    payload={"fictional_complaint":intake_agent.redact(complaint),"public_locality":intake_agent.redact(locality),
+    payload={"fictional_complaint":input_guard.screen(complaint).text,"public_locality":input_guard.screen(locality).text,
              "catalogue":catalogue}
     schema={"type":"object","properties":{"category_id":{"type":"string","enum":[*master,"UNKNOWN"]},
              "confidence":{"type":"number"},"possible_sensitive":{"type":"boolean"}},
@@ -37,7 +38,7 @@ def classify(complaint, locality, master, key, model, *, post=None):
     response.raise_for_status()
     return Classification.model_validate_json(intake_agent.extract_model_text(response.json()))
 
-def evaluate(ticket, consent, previous_restricted=False, *, dataset=None):
+def evaluate(ticket, consent, previous_restricted=False, *, dataset=None, dataset_resolved=False):
     start=time.monotonic()
     model="deterministic-policy-gate"
     classification=None
@@ -45,11 +46,15 @@ def evaluate(ticket, consent, previous_restricted=False, *, dataset=None):
     codes=[]
     restricted=previous_restricted
     try:
-        dataset=dataset if dataset is not None else load_datasets()
+        dataset=dataset if dataset_resolved or dataset is not None else load_datasets()
+        if dataset is None: raise DatasetError("Category master unavailable")
     except DatasetError:
         dataset=None
         codes.append("MASTER_UNAVAILABLE")
-    if not consent:
+    screened = input_guard.screen(ticket["complaint"])
+    if not input_guard.usable(screened.text):
+        codes.append("UNTRUSTED_INSTRUCTION_ONLY")
+    elif not consent:
         codes.append("AI_CONSENT_NOT_GRANTED")
     elif dataset is not None:
         key, configured_model=intake_agent.config()
@@ -87,6 +92,7 @@ def evaluate(ticket, consent, previous_restricted=False, *, dataset=None):
     decision="Restricted human review" if restricted else "Eligible for automated workflow" if eligible else "Human review required"
     messages={
         "MASTER_UNAVAILABLE":"Category master unavailable or invalid; no automated eligibility.",
+        "UNTRUSTED_INSTRUCTION_ONLY":"No usable grievance facts remain after input safety screening; human review required.",
         "AI_CONSENT_NOT_GRANTED":"No consent for Gemini classification; human review.",
         "MODEL_UNAVAILABLE":"Gemini not configured; human review.",
         "CLASSIFICATION_UNAVAILABLE":"Model classification failed; human review.",

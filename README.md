@@ -19,12 +19,27 @@ Do not contact the dataset's mock department endpoints.
 The v1.0 local demo includes persistent six-agent orchestration, automatic
 advisory analysis on submission, authenticated officer operations, independent
 citizen verification codes, a periodic SLA monitor and optional metadata-only
-Langfuse OTLP trace export. No retrieved precedent can authorize closure or
+Langfuse OTLP trace export with privacy-safe Input and Output for each of the
+six agents. No retrieved precedent can authorize closure or
 override policy. Mock actions still require explicit officer approval.
 See [UPGRADE_FINAL.md](UPGRADE_FINAL.md) and [DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md).
 This is not production deployment or a real government integration.
 
+## HackFusion Extension 01
+
+Live policy and schema updates are available under **Policy rules**. See [UPGRADE_EXTENSION01.md](UPGRADE_EXTENSION01.md) for installation and the V1–V4 demo.
+
+## HackFusion Extension 02
+
+Prompt-injection screening, historical-evidence quarantine and a metadata-only Security center are available. See [UPGRADE_EXTENSION02.md](UPGRADE_EXTENSION02.md) for the safe installer, demo, regression tests and limitations.
+
 ## Windows / VS Code
+
+For an existing installation, back up your project and extract this archive to
+the parent of your existing JanSetu-AI folder (for example D:\). Replace matching
+source files while keeping your local .env, .venv, .git and data/jansetu.db.
+They are intentionally omitted from the ZIP. See [UPGRADE_FINAL.md](UPGRADE_FINAL.md)
+for Langfuse configuration and fresh-trace verification.
 
 From the project root (PowerShell):
 

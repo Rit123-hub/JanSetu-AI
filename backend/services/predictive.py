@@ -126,7 +126,7 @@ def predict_ticket(path,ticket_id):
     grievances.get(path,ticket_id)
     with transaction(path,write=True) as db:
         try:
-            ds=datasets.load_datasets()
+            ds=datasets.load_datasets(db=db)
         except datasets.DatasetError:
             ds=None
         a,_=_model(ds) if ds else (None,"Category master unavailable.")
@@ -135,7 +135,7 @@ def predict_ticket(path,ticket_id):
 
 def refresh(path):
     with transaction(path,write=True) as db:
-        try:ds=datasets.load_datasets()
+        try:ds=datasets.load_datasets(db=db)
         except datasets.DatasetError:ds=None
         a,message=_model(ds) if ds else (None,"Category master unavailable.")
         ids=[r[0] for r in db.execute("SELECT id FROM tickets WHERE status IN ('Awaiting review','Reopened') ORDER BY rowid")]
@@ -149,7 +149,7 @@ def refresh(path):
 def overview(path):
     at=now()
     with transaction(path) as db:
-        try:ds=datasets.load_datasets()
+        try:ds=datasets.load_datasets(db=db)
         except datasets.DatasetError:ds=None
         a,message=_model(ds) if ds else (None,"Category master unavailable; alerts withheld.")
         ids=[r[0] for r in db.execute("SELECT id FROM tickets WHERE status IN ('Awaiting review','Reopened')")]
@@ -167,7 +167,7 @@ def overview(path):
 
 
 def audit(path):
-    try:ds=datasets.load_datasets()
+    try:ds=datasets.load_datasets(path=path)
     except datasets.DatasetError:ds=None
     with transaction(path) as db:
         records=db.execute("SELECT payload FROM predictive_runs ORDER BY rowid DESC LIMIT 100").fetchall()

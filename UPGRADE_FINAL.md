@@ -7,9 +7,16 @@ The archive contains code, tests and documentation, not private data.
 
 ## 1. Start the project (Windows PowerShell)
 
-Stop Uvicorn (Ctrl+C), extract the ZIP into D:\JanSetu-AI, and allow file
-replacement. From that directory, set a private local officer password (at least
-12 characters) when prompted. Do not paste it in chat, Git, or source code.
+Stop Uvicorn (Ctrl+C) and back up your existing project. This full portable
+archive has a JanSetu-AI top-level folder; extract it to D:\ (or use the parent
+of your existing project directory) and allow the matching source files to be
+replaced. Do not delete the existing folder: the ZIP deliberately omits .env,
+.git, .venv, data/jansetu.db and caches. Preserve those local files, including
+your current Langfuse configuration and officer password. For a clean install,
+use the setup commands in README.md and configure credentials privately.
+
+From D:\JanSetu-AI, set a private local officer password (at least 12 characters)
+if not already configured. Do not paste it in chat, Git, or source code.
 
 ```powershell
 $env:JANSETU_OFFICER_PASSWORD = [System.Net.NetworkCredential]::new('', (Read-Host 'Choose officer password (12+ characters)' -AsSecureString)).Password
@@ -74,31 +81,52 @@ when logged out, because their IDs are predictable.
 ## 3. Optional real Langfuse traces
 
 The default workflow audit is local and works without external credentials.
-To enable opt-in metadata-only export, create a Langfuse project, obtain your
-project public/secret API keys privately, and set:
+To enable opt-in Langfuse OTLP/HTTP JSON export, use your existing Langfuse
+project secret key, project ID and region. If these are already configured
+in your local .env file, keep that file unchanged. Otherwise set:
 
 ```powershell
-$env:LANGFUSE_PUBLIC_KEY = Read-Host 'Langfuse public key'
+$env:LANGFUSE_PROJECT_ID = Read-Host 'Langfuse project ID'
 $env:LANGFUSE_SECRET_KEY = [System.Net.NetworkCredential]::new('', (Read-Host 'Langfuse secret key' -AsSecureString)).Password
 $env:LANGFUSE_REGION = "eu"
 $env:JANSETU_LANGFUSE_EXPORT = "1"
 ```
 
 Restart Uvicorn. Region may be eu, us or jp (choose your actual project
-region). Only completed/error/review/interrupted workflow traces are exported:
-random trace ID, generic agent names, stage outcomes and timestamps. No
-ticket IDs, intake prompts, locality, evidence, policy category, citizen
-codes, audio, or model keys. The server uses Langfuse's OTLP/HTTP JSON endpoint
-with Basic Auth. Sources: https://langfuse.com/integrations/native/opentelemetry
-and https://langfuse.com/faq/all/opentelemetry-logs-metrics-span-links.
+region). The exporter sends terminal workflow runs via
+`/api/public/otel/v1/traces` with Bearer authentication, the project-ID
+header and ingestion-version 4, preserving the original transport.
+
+Each new trace has a root span and six child observations of type `agent`.
+Click each agent in Langfuse to inspect its structured Input and Output.
+Inputs describe the operation and approved flags; outputs describe the
+result, including retrieval and duplicate counts, SLA alert band, and mock
+execution/confirmation status where available. Blocked, waiting, skipped
+and error stages include a generic outcome. Interrupted recovery does not
+replay mock actions and marks unconfirmed stages accordingly. No raw
+ticket IDs, complaints, names, locality, prompts, retrieved documents,
+policy rules, verification codes, audio, credentials or external API
+responses are exported.
+
+Run the focused offline export regression tests with:
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest tests.test_langfuse_agent_io -v
+```
+
+Create a new fictional grievance and open the resulting trace. For example,
+a routine advisory run should show Agent 06 waiting for officer authorization;
+a policy-blocked run should show Agents 03–06 skipped. Older unsent records
+without summaries show "not_recorded" rather than invented values; previously
+sent traces are unchanged. Do not requeue successful old traces to add I/O.
 
 Workflow center shows local/opt-in status, sent/failed counts and retry control.
 Sent means the endpoint accepted the request, not that the trace was manually
-confirmed in your dashboard. Check the actual Langfuse project before judging.
-Export is asynchronous and failure never blocks case processing. Turning it on
-also exports previously unsent workflow metadata. Disable with
-`$env:JANSETU_LANGFUSE_EXPORT = "0"` and restart. No LangSmith integration is
-needed; Langfuse is the selected observability provider.
+confirmed in your dashboard. Export is asynchronous and failure never blocks
+case processing. Disable with `$env:JANSETU_LANGFUSE_EXPORT = "0"` and restart.
+
+Reference: https://langfuse.com/integrations/native/opentelemetry
+and https://langfuse.com/integrations/native/opentelemetry/migration-to-v4.
 
 ## 4. Reliability and security boundaries
 

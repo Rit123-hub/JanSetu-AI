@@ -3,10 +3,17 @@ import logging
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
-from fastapi import FastAPI,Request
-from fastapi.responses import FileResponse,JSONResponse
+
+from dotenv import load_dotenv
+
+ROOT = Path(__file__).resolve().parents[1]
+load_dotenv(ROOT / ".env")
+
+from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.exceptions import RequestValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
+
 from backend.api.grievances import router
 from backend.api.intake import router as intake_router
 from backend.api.policy import router as policy_router
@@ -16,13 +23,14 @@ from backend.api.predictive import router as predictive_router
 from backend.api.actions import router as action_router
 from backend.api.auth import router as auth_router
 from backend.api.workflows import router as workflow_router
-from backend.core.database import initialize,transaction
+from backend.api.security_audit import router as security_router
+from backend.services import security_audit
+from backend.core.database import initialize, transaction
 from backend.core import security
-from backend.workflows import orchestrator,monitor
+from backend.workflows import orchestrator, monitor
 from backend.observability import langfuse
 
-ROOT=Path(__file__).resolve().parents[1]
-LOG=logging.getLogger("jansetu.worker")
+LOG = logging.getLogger("jansetu.worker")
 
 def create_app(database:Path|None=None,*,enforce_auth=True,monitor_enabled=None):
     db=Path(database) if database is not None else Path(os.environ.get("JANSETU_DB",ROOT/"data"/"jansetu.db"))
@@ -74,6 +82,8 @@ def create_app(database:Path|None=None,*,enforce_auth=True,monitor_enabled=None)
                         return JSONResponse({"detail":"Cross-origin request not allowed."},status_code=403,headers={"Cache-Control":"no-store"})
                 if not security.public_route(request.method,path):
                     if not await asyncio.to_thread(security.active_session,request):
+                        if request.method not in ("GET","HEAD","OPTIONS"):
+                            await asyncio.to_thread(security_audit.add, db, "authorization_denied", ("officer_auth_required",))
                         return JSONResponse({"detail":"Officer sign-in required."},status_code=401,headers={"Cache-Control":"no-store"})
         response=await call_next(request)
         if path.startswith("/api/"):response.headers["Cache-Control"]="no-store"
@@ -87,7 +97,7 @@ def create_app(database:Path|None=None,*,enforce_auth=True,monitor_enabled=None)
         # Avoid reflecting passwords, verification codes, recordings or complaints.
         return JSONResponse({"detail":"Invalid request. Check the required fields and formats."},status_code=422)
 
-    for r in (router,intake_router,policy_router,memory_router,duplicate_router,predictive_router,action_router,auth_router,workflow_router):
+    for r in (router,intake_router,policy_router,memory_router,duplicate_router,predictive_router,action_router,auth_router,workflow_router,security_router):
         app.include_router(r)
 
     @app.get("/",include_in_schema=False)

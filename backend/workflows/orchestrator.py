@@ -10,6 +10,7 @@ from datetime import datetime,timezone
 from uuid import uuid4
 from threading import Lock
 from backend.core.database import transaction
+from backend.core import input_guard
 from backend.schemas.action import ActionRequest
 from backend.services import grievances, datasets, memory, duplicates, predictive, actions
 
@@ -27,10 +28,58 @@ def _save(db,run):
     db.execute("UPDATE workflow_runs SET state=?,updated_at=?,payload=? WHERE id=?",
                (run["state"],time.time(),_dump(run),run["run_id"]))
 
-def _step(run,number,status,detail,*,started=None,refs=()):
-    end=ns()
-    run["steps"].append({"agent":number,"name":LABELS[number-1],"status":status,"detail":detail,
-        "started_ns":str(started or end),"ended_ns":str(end),"refs":list(refs)})
+def _step(
+    run, number, status, detail, *, started=None, refs=(),
+    input_summary=None, output_summary=None, processing="attempted"
+):
+    end = ns()
+    run["steps"].append({
+        "agent": number,
+        "name": LABELS[number - 1],
+        "status": status,
+        "detail": detail,
+        "started_ns": str(started if started is not None else end),
+        "ended_ns": str(end),
+        "refs": list(refs),
+        "input_summary": {"processing": processing, **(input_summary or {})},
+        "output_summary": {"status": status, **(output_summary or {})},
+    })
+
+
+def _skip_remaining(run, numbers, detail, reason):
+    for number in numbers:
+        _step(
+            run, number, "skipped", detail,
+            processing="not_run",
+            output_summary={
+                "reason": reason,
+                **({"simulation_only": True, "mock_execution_attempted": False} if number == 6 else {}),
+            },
+        )
+
+
+def _record_unfinished(
+    run, *, first_status, reason, active_agent=None, started=None,
+    input_summary=None, output_summary=None
+):
+    done = {step["agent"] for step in run["steps"]}
+    missing = [number for number in range(1, 7) if number not in done]
+    if not missing:
+        return
+
+    number = missing[0]
+    known = active_agent == number
+    detail = "Workflow interrupted; inspect server setup or current case."
+    _step(
+        run, number, first_status, detail,
+        started=started if known else None,
+        processing="attempted" if known else "unknown",
+        input_summary=input_summary if known else None,
+        output_summary={**(output_summary or {}), "reason": reason}
+        if known else {"reason": reason},
+    )
+    _skip_remaining(run, missing[1:], detail, reason)
+
 
 def _finish(path,run,state,message):
     run["state"]=state;run["message"]=message;run["finished_at"]=now();run["ended_ns"]=str(ns())
@@ -55,78 +104,276 @@ def enqueue(path,ticket_id,*,execute_mock=False,source="officer"):
     return run
 
 def _claim(path):
-    with transaction(path,write=True) as db:
-        # Never silently replay an interrupted confirmed mock action.
-        for row in db.execute("SELECT payload FROM workflow_runs WHERE state='running' AND updated_at<?",(time.time()-1800,)).fetchall():
-            run=json.loads(row["payload"]);run["state"]="interrupted";run["message"]="Worker interrupted. Inspect ticket and work orders before rerunning.";run["finished_at"]=now();run["ended_ns"]=str(ns());_save(db,run)
-        row=db.execute("SELECT payload FROM workflow_runs WHERE state='queued' ORDER BY queued_at LIMIT 1").fetchone()
-        if not row:return None
-        run=json.loads(row["payload"]);run["state"]="running";run["started_at"]=now();run["message"]="Checking persisted intake and policy.";_save(db,run)
+    with transaction(path, write=True) as db:
+        for row in db.execute(
+            "SELECT payload FROM workflow_runs WHERE state='running' AND updated_at<?",
+            (time.time() - 1800,),
+        ).fetchall():
+            run = json.loads(row["payload"])
+            _record_unfinished(
+                run, first_status="interrupted", reason="worker_interrupted"
+            )
+            run["state"] = "interrupted"
+            run["message"] = "Worker interrupted. Inspect ticket and work orders before rerunning."
+            run["finished_at"] = now()
+            run["ended_ns"] = str(ns())
+            _save(db, run)
+
+        row = db.execute(
+            "SELECT payload FROM workflow_runs WHERE state='queued' ORDER BY queued_at LIMIT 1"
+        ).fetchone()
+        if not row:
+            return None
+        run = json.loads(row["payload"])
+        run["state"] = "running"
+        run["started_at"] = now()
+        run["message"] = "Checking persisted intake and policy."
+        _save(db, run)
     return run
 
+
 def process_next(path):
-    if not LOCK.acquire(blocking=False):return None
+    if not LOCK.acquire(blocking=False):
+        return None
     try:
-        run=_claim(path)
-        if not run:return None
-        t=run["ticket_id"]
+        run = _claim(path)
+        if not run:
+            return None
+        t = run["ticket_id"]
+        active_agent = None
+        started = None
+        active_input = {}
+        active_output = {}
+
         try:
-            started=ns();ticket=grievances.get(path,t)
-            _step(run,1,"complete","Citizen-confirmed complaint exists in the database; no new LLM call.",started=started);_progress(path,run)
-            started=ns()
-            try:ds=datasets.load_datasets()
-            except datasets.DatasetError:ds=None
+            active_agent = 1
+            started = ns()
+            active_input = {"source_kind": "persisted_complaint"}
+            active_output = {"new_llm_call": False}
+            ticket = grievances.get(path, t)
+            screens = [input_guard.screen(ticket.get(key,"")) for key in ("complaint","locality")]
+            active_output["untrusted_instructions_ignored"] = any(s.reasons for s in screens)
+            active_output["private_details_masked"] = any(s.private for s in screens)
+            _step(
+                run, 1, "complete",
+                "Citizen-confirmed complaint exists in the database; no new LLM call.",
+                started=started, input_summary=active_input,
+                output_summary={**active_output, "persisted_complaint_found": True},
+            )
+            _progress(path, run)
+
+            active_agent = 2
+            started = ns()
+            active_input = {"policy_validation_requested": True}
+            active_output = {}
+            try:
+                ds = datasets.load_datasets(path=path)
+            except datasets.DatasetError:
+                ds = None
+            active_output["policy_dataset_available"] = bool(ds)
             with transaction(path) as db:
-                p,hidden=memory._policy_snapshot(db,t)
-                eligible=bool(ds and memory._eligible(p,hidden,ds))
-            _step(run,2,"complete" if eligible else "blocked","Current category-master policy permits routine workflow." if eligible else "Current policy does not permit automated processing.",started=started,refs=[p.run_id] if p else [])
-            _progress(path,run)
+                p, hidden = memory._policy_snapshot(db, t)
+                active_output["policy_snapshot_available"] = bool(p)
+                eligible = bool(ds and memory._eligible(p, hidden, ds))
+            _step(
+                run, 2, "complete" if eligible else "blocked",
+                "Current category-master policy permits routine workflow."
+                if eligible else "Current policy does not permit automated processing.",
+                started=started, refs=[p.run_id] if p else [],
+                input_summary=active_input,
+                output_summary={
+                    **active_output,
+                    "routine_processing_permitted": eligible,
+                    "human_review_required": not eligible,
+                },
+            )
+            _progress(path, run)
+
             if not eligible:
-                for n in range(3,7):_step(run,n,"skipped","Policy review required.")
-                return _finish(path,run,"review","Protected, uncertain or unassessed grievance: human review required.")
+                _skip_remaining(run, range(3, 7), "Policy review required.", "policy_review_required")
+                return _finish(
+                    path, run, "review",
+                    "Protected, uncertain or unassessed grievance: human review required.",
+                )
             if ticket["status"] not in ACTIVE:
-                for n in range(3,7):_step(run,n,"skipped","Ticket is not awaiting action.")
-                return _finish(path,run,"review","Ticket is not awaiting action.")
-            started=ns();r=memory.run(path,t,False)
-            memory_ok=r.run.status in ("success","no_match")
-            _step(run,3,"complete" if memory_ok else "error" if r.run.status=="error" else "blocked",
-                  "Retrieved "+str(len(r.evidence))+" permitted historical records." if memory_ok else "Historical retrieval unavailable or blocked.",started=started,refs=[r.run.run_id]);_progress(path,run)
-            started=ns();d=duplicates.scan(path,t)
-            dup_ok=d.run.status in ("matches","no_match")
-            _step(run,4,"review" if d.run.status=="matches" else "complete" if dup_ok else "error" if d.run.status=="error" else "blocked",
-                  str(len(d.candidates))+" possible duplicate candidates." if dup_ok else "Duplicate scan unavailable or blocked.",started=started,refs=[d.run.run_id]);_progress(path,run)
-            started=ns();f=predictive.predict_ticket(path,t)
-            predict_ok=f.run.status in ("predicted","deadline_only")
-            _step(run,5,"complete" if predict_ok else "blocked",
-                  ("Deadline and advisory risk evaluated." if f.run.status=="predicted" else "Demo deadline evaluated without ML score.") if predict_ok else "Prediction not authorized.",
-                  started=started,refs=[f.run.run_id]);_progress(path,run)
+                _skip_remaining(run, range(3, 7), "Ticket is not awaiting action.", "ticket_not_awaiting_action")
+                return _finish(path, run, "review", "Ticket is not awaiting action.")
+
+            active_agent = 3
+            started = ns()
+            active_input = {"policy_permitted": True, "retrieval_mode": "advisory", "generate_brief_requested": False}
+            active_output = {}
+            r = memory.run(path, t, False)
+            memory_ok = r.run.status in ("success", "no_match")
+            retrieval_result = r.run.status if memory_ok or r.run.status == "error" else "unavailable"
+            active_output = {"retrieval_result": retrieval_result}
+            if memory_ok:
+                active_output["evidence_count"] = len(r.evidence)
+                quarantined = getattr(r.run,"quarantined_records",0)
+                if type(quarantined) is int:
+                    active_output["quarantined_record_count"] = quarantined
+                engine = getattr(r.run, "search_engine", None)
+                if engine in ("FAISS IndexFlatIP", "NumPy exact cosine"):
+                    active_output["search_engine"] = engine
+            _step(
+                run, 3, "complete" if memory_ok else "error" if r.run.status == "error" else "blocked",
+                "Retrieved " + str(len(r.evidence)) + " permitted historical records."
+                if memory_ok else "Historical retrieval unavailable or blocked.",
+                started=started, refs=[r.run.run_id],
+                input_summary=active_input, output_summary=active_output,
+            )
+            _progress(path, run)
+
+            active_agent = 4
+            started = ns()
+            active_input = {"policy_permitted": True, "duplicate_scan_requested": True}
+            active_output = {}
+            d = duplicates.scan(path, t)
+            dup_ok = d.run.status in ("matches", "no_match")
+            scan_result = d.run.status if dup_ok or d.run.status == "error" else "unavailable"
+            active_output = {"scan_result": scan_result}
+            if dup_ok:
+                active_output["candidate_count"] = len(d.candidates)
+                compared = getattr(d.run, "compared", None)
+                if type(compared) is int and compared >= 0:
+                    active_output["records_compared"] = compared
+                active_output["duplicate_review_required"] = d.run.status == "matches"
+            _step(
+                run, 4, "review" if d.run.status == "matches" else "complete" if dup_ok
+                else "error" if d.run.status == "error" else "blocked",
+                str(len(d.candidates)) + " possible duplicate candidates."
+                if dup_ok else "Duplicate scan unavailable or blocked.",
+                started=started, refs=[d.run.run_id],
+                input_summary=active_input, output_summary=active_output,
+            )
+            _progress(path, run)
+
+            active_agent = 5
+            started = ns()
+            active_input = {"policy_permitted": True, "sla_evaluation_requested": True}
+            active_output = {}
+            f = predictive.predict_ticket(path, t)
+            predict_ok = f.run.status in ("predicted", "deadline_only")
+            active_output = {
+                "prediction_mode": f.run.status if predict_ok else "unavailable",
+                "ml_prediction_available": f.run.status == "predicted",
+            }
+            if predict_ok:
+                active_output["deadline_evaluated"] = True
+                band = getattr(f.run, "alert_band", None)
+                if band in ("overdue", "due_soon", "high_risk", "monitor", "unscored"):
+                    active_output["sla_alert_band"] = band
+            _step(
+                run, 5, "complete" if predict_ok else "blocked",
+                ("Deadline and advisory risk evaluated." if f.run.status == "predicted"
+                 else "Demo deadline evaluated without ML score.")
+                if predict_ok else "Prediction not authorized.",
+                started=started, refs=[f.run.run_id],
+                input_summary=active_input, output_summary=active_output,
+            )
+            _progress(path, run)
+
+            active_agent = 6
+            started = ns()
+            active_input = {
+                "mock_execution_requested": bool(run["execute_mock"]),
+                "required_analysis_complete": all((memory_ok, dup_ok, predict_ok)),
+                "duplicate_scan_available": dup_ok,
+            }
+            if dup_ok:
+                active_input["duplicate_candidates_found"] = d.run.status == "matches"
+            active_output = {
+                "simulation_only": True,
+                "mock_execution_attempted": False,
+            }
+
             if not run["execute_mock"]:
-                _step(run,6,"waiting","Authenticated officer must explicitly authorize mock execution.")
-                return _finish(path,run,"review" if d.run.status=="matches" or not all((memory_ok,dup_ok,predict_ok)) else "completed","Advisory analysis complete; no mock actions executed.")
-            if not all((memory_ok,dup_ok,predict_ok)):
-                _step(run,6,"blocked","Required analysis did not complete successfully.")
-                return _finish(path,run,"review","Mock action blocked; inspect the failed or restricted stages.")
-            if d.run.status=="matches":
-                _step(run,6,"blocked","Review duplicate candidates before executing mock resolution.")
-                return _finish(path,run,"review","Duplicate review required. Confirm the group or verify separate incidents.")
-            if any(x.policy_run_id!=p.run_id for x in (r.run,d.run,f.run)):
-                _step(run,6,"blocked","Policy changed during analysis. Rerun against current policy.")
-                return _finish(path,run,"review","Policy changed during analysis.")
-            started=ns();s=actions.state(path,t)
-            if s.representative_id and s.representative_id!=t:
-                action="apply_shared"
-            else:action="automate"
-            result=actions.execute(path,t,ActionRequest(action=action,confirm=True,duplicate_reviewed_as_separate=False),expected_policy_run_id=p.run_id)
-            blocked=any(x.status=="blocked" for x in result.runs)
-            _step(run,6,"blocked" if blocked else "complete","Current execution gate blocked the action." if blocked else "Mock completion recorded; independent citizen verification required.",started=started,refs=[x.run_id for x in result.runs])
-            return _finish(path,run,"review" if blocked else "completed","Mock action blocked; review the case." if blocked else "Awaiting citizen verification. No live department contacted.")
+                _step(
+                    run, 6, "waiting",
+                    "Authenticated officer must explicitly authorize mock execution.",
+                    started=started, input_summary=active_input,
+                    output_summary={**active_output, "reason": "officer_authorization_required"},
+                )
+                return _finish(
+                    path, run,
+                    "review" if d.run.status == "matches" or not all((memory_ok, dup_ok, predict_ok)) else "completed",
+                    "Advisory analysis complete; no mock actions executed.",
+                )
+
+            if not all((memory_ok, dup_ok, predict_ok)):
+                _step(
+                    run, 6, "blocked", "Required analysis did not complete successfully.",
+                    started=started, input_summary=active_input,
+                    output_summary={**active_output, "reason": "required_analysis_incomplete"},
+                )
+                return _finish(path, run, "review", "Mock action blocked; inspect the failed or restricted stages.")
+
+            if d.run.status == "matches":
+                _step(
+                    run, 6, "blocked", "Review duplicate candidates before executing mock resolution.",
+                    started=started, input_summary=active_input,
+                    output_summary={**active_output, "reason": "duplicate_review_required"},
+                )
+                return _finish(path, run, "review", "Duplicate review required. Confirm the group or verify separate incidents.")
+
+            policy_consistent = not any(x.policy_run_id != p.run_id for x in (r.run, d.run, f.run))
+            active_input["policy_snapshot_consistent"] = policy_consistent
+            if not policy_consistent:
+                _step(
+                    run, 6, "blocked", "Policy changed during analysis. Rerun against current policy.",
+                    started=started, input_summary=active_input,
+                    output_summary={**active_output, "reason": "policy_changed"},
+                )
+                return _finish(path, run, "review", "Policy changed during analysis.")
+
+            s = actions.state(path, t)
+            if s.representative_id and s.representative_id != t:
+                action = "apply_shared"
+            else:
+                action = "automate"
+            active_input["mock_action_mode"] = action
+            request = ActionRequest(action=action, confirm=True, duplicate_reviewed_as_separate=False)
+            active_output["mock_execution_attempted"] = True
+
+            result = actions.execute(
+                path, t, request,
+                expected_policy_run_id=p.run_id,
+            )
+            blocked = any(x.status == "blocked" for x in result.runs)
+            active_output["execution_gate_blocked"] = blocked
+            if blocked:
+                active_output["reason"] = "execution_gate_blocked"
+            else:
+                final_state = getattr(result, "state", None)
+                if final_state is not None:
+                    active_output["citizen_confirmation_required"] = (
+                        final_state.ticket_status == "Awaiting confirmation"
+                    )
+                    order = final_state.shared_order if action == "apply_shared" else final_state.order
+                    if order is not None and order.state in ("assigned", "completed", "cancelled"):
+                        active_output["mock_work_order_state"] = order.state
+            _step(
+                run, 6, "blocked" if blocked else "complete",
+                "Current execution gate blocked the action."
+                if blocked else "Mock completion recorded; independent citizen verification required.",
+                started=started, refs=[x.run_id for x in result.runs],
+                input_summary=active_input, output_summary=active_output,
+            )
+            return _finish(
+                path, run, "review" if blocked else "completed",
+                "Mock action blocked; review the case." if blocked
+                else "Awaiting citizen verification. No live department contacted.",
+            )
         except Exception:
-            # Never expose provider errors or complaint data in traces.
-            done={s["agent"] for s in run["steps"]}
-            for n in range(1,7):
-                if n not in done:_step(run,n,"error" if n==min(set(range(1,7))-done) else "skipped","Workflow interrupted; inspect server setup or current case.")
-            return _finish(path,run,"error","Workflow interrupted. Inspect individual agent records before retrying.")
-    finally:LOCK.release()
+            _record_unfinished(
+                run, first_status="error", reason="workflow_error",
+                active_agent=active_agent, started=started,
+                input_summary=active_input, output_summary=active_output,
+            )
+            return _finish(path, run, "error", "Workflow interrupted. Inspect individual agent records before retrying.")
+    finally:
+        LOCK.release()
+
 
 def overview(path):
     with transaction(path) as db:
