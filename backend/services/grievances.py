@@ -32,7 +32,8 @@ def _view(db, ticket_id):
         "SELECT actor,note,created FROM events WHERE ticket=? ORDER BY seq",
         (ticket_id,),
     )
-    return {**dict(row), "events": [dict(event) for event in events]}
+    from backend.services import tasks  # imported here: tasks imports this module
+    return {**dict(row), "events": tasks.history(db, ticket_id, [dict(event) for event in events])}
 
 def create(path: Path, data: Complaint, *, issue_code=False):
     ticket_id = "JS-" + uuid4().hex

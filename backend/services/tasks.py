@@ -31,6 +31,43 @@ def _department(db, name):
 def _event(db, ticket, note):
     db.execute("INSERT INTO events(ticket,actor,note) VALUES (?,'Officer',?)", (ticket, note))
 
+def history(db, ticket, events):
+    """Rewrite stored task-ID notes into plain sentences. Stored events are not changed."""
+    state = {}
+    for t in db.execute("SELECT id,title,department FROM grievance_tasks WHERE ticket=?", (ticket,)).fetchall():
+        moves = db.execute("SELECT from_dept,to_dept,outcome FROM task_transfers WHERE task=? ORDER BY seq",
+                           (t["id"],)).fetchall()
+        state[t["id"]] = [t["title"], moves[0]["from_dept"] if moves else t["department"], list(moves)]
+    hidden = db.execute("SELECT 1 FROM policy_runs WHERE ticket=? AND restricted=1 LIMIT 1", (ticket,)).fetchone()
+    result = []
+    for event in events:
+        kind, _, task_id = event["note"].rpartition(" — ")
+        if task_id in state:
+            title, dept, moves = state[task_id]
+            outcome = {"Department task transferred": "moved",
+                       "Hand-off loop stopped, escalated to senior officer": "blocked_loop",
+                       "Senior officer assigned responsibility": "senior_assigned"}.get(kind)
+            move = next((m for m in moves if m["outcome"] == outcome), None)
+            if move:
+                moves.remove(move)
+            to = move["to_dept"] if move else dept
+            note = {
+                "Department task created": f"{dept} was assigned: {title}.",
+                "Department task start": f"{dept} started work: {title}.",
+                "Department task progress": f"{dept} reported progress: {title}.",
+                "Department task complete": f"{dept} completed: {title}.",
+                "Department task transferred": f"{dept} transferred “{title}” to {to}.",
+                "Hand-off loop stopped, escalated to senior officer":
+                    f"{dept} tried to return “{title}” to {to} without progress. "
+                    "The transfer was stopped and a senior officer is now responsible.",
+                "Senior officer assigned responsibility": f"Senior officer assigned “{title}” to {to}.",
+            }.get(kind, event["note"])
+            if outcome in ("moved", "senior_assigned"):
+                state[task_id][1] = to
+            event = {**event, "note": "Department task updated." if hidden else note}
+        result.append(event)
+    return result
+
 def _ticket(db, ticket):
     row = db.execute("SELECT * FROM tickets WHERE id=?", (ticket,)).fetchone()
     if not row:

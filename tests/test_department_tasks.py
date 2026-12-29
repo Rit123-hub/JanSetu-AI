@@ -96,5 +96,18 @@ class DepartmentTasks(unittest.TestCase):
             db.execute("UPDATE tickets SET status='Closed' WHERE id='JS-A'")
         self.assertNotIn("JS-A", {g["id"] for g in tasks.board(self.db)})
 
+    def test_case_history_names_departments(self):
+        from backend.services import grievances
+        data = tasks.seed_demo(self.db)
+        ticket, task = data["ticket"], data["tasks"][1]
+        first = task["department"]
+        tasks.transfer(self.db, task["id"], "Public Works Department", "Demo Engineer", "Not our equipment")
+        tasks.transfer(self.db, task["id"], first, "Demo Engineer", "Sending it back")
+        notes = [e["note"] for e in grievances.get(self.db, ticket)["events"]]
+        self.assertFalse(any("TK-" in n for n in notes))
+        self.assertIn(f"{first} was assigned: {task['title']}.", notes)
+        self.assertIn(f"{first} transferred “{task['title']}” to Public Works Department.", notes)
+        self.assertTrue(any(n.startswith("Public Works Department tried to return") for n in notes))
+
 if __name__ == "__main__":
     unittest.main()
