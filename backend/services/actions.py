@@ -8,7 +8,7 @@ from backend.agents.duplicate_agent import parse_time
 from backend.core.database import transaction
 from backend.schemas.action import ActionState,ActionResult,ActionRun,WorkOrder,Escalation,MockReceipt
 from backend.schemas.duplicate import DuplicateRun
-from backend.services import datasets,grievances,duplicates,predictive
+from backend.services import datasets,grievances,duplicates,predictive,evidence
 from backend.services.memory import _eligible,_policy_snapshot
 
 ACTIVE=("Awaiting review","Reopened")
@@ -122,12 +122,16 @@ def _state(db,ticket_id,ds):
             allowed.append("escalate")
     else:
         message="No new actions while awaiting citizen verification or after closure."
-    if p.evidence_mode != "original":
+    evidence_gate=evidence.gate(db,ticket_id,p)
+    if p.evidence_mode=="officer_note":
         allowed=[a for a in allowed if a not in ("complete","automate","apply_shared")]
-        message="Current policy requires paired before/after evidence." if p.evidence_mode=="before_after" else "Current policy requires an officer work note."
+        message="Current policy requires an officer work note."
+    if evidence_gate["required"] and not evidence_gate["approved"]:
+        allowed=[a for a in allowed if a not in ("complete","automate","apply_shared")]
+        message=evidence_gate["message"]
     pending=t["status"] in ACTIVE and _pending_duplicates(db,ticket_id,ds)
     return ActionState(ticket_id=ticket_id,ticket_status=t["status"],eligible=True,message=message,pending_duplicate_review=pending,
-        allowed_actions=allowed,order=order.model_copy(update={"incident_id":None}) if order and order.incident_id!=gid else order,shared_order=shared,incident_id=gid,representative_id=rep,
+        allowed_actions=allowed,evidence_required=evidence_gate["required"],evidence_approved=evidence_gate["approved"],evidence_status=evidence_gate["status"],order=order.model_copy(update={"incident_id":None}) if order and order.incident_id!=gid else order,shared_order=shared,incident_id=gid,representative_id=rep,
         escalation=_get_escalation(db,ticket_id,p))
 
 
@@ -186,6 +190,9 @@ def _apply(db,ticket_id,order):
 def _complete(db,ticket,p,order,plan,gid,start):
     if not order or order.state!="assigned" or not _matches(order,p,plan,gid):
         raise BLOCK("A current assigned mock work order is required.")
+    check=evidence.gate(db,ticket["id"],p)
+    if check["required"] and not check["approved"]:
+        raise BLOCK(check["message"])
     o=order.model_copy(update={"state":"completed","updated_at":now(),
         "completion_receipt":MockReceipt.model_validate(agent.receipt("mock_department_completion",plan["mock_channel"]))})
     _store_order(db,o)

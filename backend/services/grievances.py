@@ -84,8 +84,10 @@ def decide(path: Path, ticket_id: str, data: Decision):
             if current_policy and current_policy.policy_version!="V1":
                 if current_policy.missing_fields:
                     raise InvalidTransition("Required policy details are missing or invalid.")
-                if current_policy.evidence_mode=="before_after":
-                    raise InvalidTransition("Paired before/after evidence and human review are required; evidence workflow is Extension 04.")
+            from backend.services import evidence
+            evidence_gate=evidence.gate(db,ticket_id,current_policy)
+            if evidence_gate["required"] and not evidence_gate["approved"]:
+                raise InvalidTransition(evidence_gate["message"])
         if data.action=="resolve" and db.execute("SELECT 1 FROM work_orders WHERE ticket=? AND state='assigned'",(ticket_id,)).fetchone():
             raise InvalidTransition("An assigned mock work order exists. Complete or cancel it before manual resolution.")
         if data.action=="confirm":
@@ -123,7 +125,7 @@ def overview(path: Path):
 
 def audit_feed(path: Path):
     """Minimal case-event metadata; raw resolution notes and complaint text omitted."""
-    allowed = {"Complaint submitted", "Awaiting confirmation", "Closed", "Reopened", "Mock work order assigned", "Mock escalation recorded"}
+    allowed = {"Complaint submitted", "Awaiting confirmation", "Closed", "Reopened", "Mock work order assigned", "Mock escalation recorded", "Field evidence submitted", "Field evidence review recorded"}
     with transaction(path) as db:
         result = []
         for row in db.execute(

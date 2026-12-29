@@ -33,11 +33,21 @@ Live policy and schema updates are available under **Policy rules**. See [UPGRAD
 
 Prompt-injection screening, historical-evidence quarantine and a metadata-only Security center are available. See [UPGRADE_EXTENSION02.md](UPGRADE_EXTENSION02.md) for the safe installer, demo, regression tests and limitations.
 
+## HackFusion Extension 04
+
+**Field evidence** adds officer-only paired-photo screening (reuse, possible crops,
+available time/location metadata, image quality) and optional consent-based Gemini
+visual comparison. Human evidence approval is required before mock completion
+when the current policy requires before/after photos. AI never proves a repair
+or closes a case. See [UPGRADE_EXTENSION04.md](UPGRADE_EXTENSION04.md) for safe
+incremental installation, demo cases, integration and limitations. Extension 03
+is intentionally not included.
+
 ## Windows / VS Code
 
-For an existing installation, back up your project and extract this archive to
-the parent of your existing JanSetu-AI folder (for example D:\). Replace matching
-source files while keeping your local .env, .venv, .git and data/jansetu.db.
+For an existing installation with Extensions 01 and 02, use the incremental
+Extension 04 installer or Git patch in [UPGRADE_EXTENSION04.md](UPGRADE_EXTENSION04.md).
+Do not overwrite teammate changes. Keep .env, .venv, .git and data/jansetu.db.
 They are intentionally omitted from the ZIP. See [UPGRADE_FINAL.md](UPGRADE_FINAL.md)
 for Langfuse configuration and fresh-trace verification.
 
@@ -48,6 +58,7 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe -m pip install -r requirements-memory.txt
 .\.venv\Scripts\python.exe -m pip install -r requirements-predictive.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements-evidence.txt
 ```
 
 If your venv already exists, keep it and skip creation. Place the three
