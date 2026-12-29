@@ -25,6 +25,7 @@ from backend.api.auth import router as auth_router
 from backend.api.workflows import router as workflow_router
 from backend.api.security_audit import router as security_router
 from backend.api.evidence import router as evidence_router
+from backend.api.tasks import router as task_router
 from backend.services import security_audit
 from backend.core.database import initialize, transaction
 from backend.core import security
@@ -98,7 +99,7 @@ def create_app(database:Path|None=None,*,enforce_auth=True,monitor_enabled=None)
         # Avoid reflecting passwords, verification codes, recordings or complaints.
         return JSONResponse({"detail":"Invalid request. Check the required fields and formats."},status_code=422)
 
-    for r in (router,intake_router,policy_router,memory_router,duplicate_router,predictive_router,action_router,auth_router,workflow_router,security_router,evidence_router):
+    for r in (router,intake_router,policy_router,memory_router,duplicate_router,predictive_router,action_router,auth_router,workflow_router,security_router,evidence_router,task_router):
         app.include_router(r)
 
     @app.get("/",include_in_schema=False)
