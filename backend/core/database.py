@@ -109,6 +109,21 @@ CREATE TABLE IF NOT EXISTS workflow_runs (
  payload TEXT NOT NULL, export_state TEXT NOT NULL DEFAULT 'not_sent'
 );
 CREATE UNIQUE INDEX IF NOT EXISTS active_workflow_idx ON workflow_runs(ticket) WHERE state IN ('queued','running');
+CREATE TABLE IF NOT EXISTS policy_snapshots (
+ version TEXT PRIMARY KEY, digest TEXT NOT NULL, snapshot TEXT NOT NULL, activated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS policy_update_log (
+ seq INTEGER PRIMARY KEY, version TEXT NOT NULL, outcome TEXT NOT NULL, message TEXT NOT NULL, created TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ticket_policy_context (
+ ticket TEXT PRIMARY KEY REFERENCES tickets(id), taluka TEXT, answers_json TEXT NOT NULL DEFAULT '{}'
+);
+CREATE TABLE IF NOT EXISTS security_events (
+ seq INTEGER PRIMARY KEY, ticket TEXT REFERENCES tickets(id), source TEXT NOT NULL,
+ reason TEXT NOT NULL, occurrences INTEGER NOT NULL CHECK(occurrences > 0),
+ created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS security_ticket_idx ON security_events(ticket);
 CREATE TABLE IF NOT EXISTS monitor_cycles (
  id TEXT PRIMARY KEY, created TEXT NOT NULL, payload TEXT NOT NULL
 );

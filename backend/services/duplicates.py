@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from backend.agents import duplicate_agent as agent, memory_agent, intake_agent
 from backend.core.database import transaction
+from backend.core import input_guard
 from backend.schemas.duplicate import DuplicateRun, ScanResult, CandidateView, IncidentGroup, GroupAction
 from backend.services import datasets, grievances
 from backend.services.memory import _policy_snapshot, _eligible
@@ -33,7 +34,11 @@ def _case(db, ticket_id, ds, *, active=True):
     p, hidden = _policy_snapshot(db,ticket_id)
     if not _eligible(p,hidden,ds):
         return None
-    return {**dict(row), "policy_run_id":p.run_id, "category_id":p.category.category_id,
+    complaint=input_guard.screen(row["complaint"])
+    locality=input_guard.screen(row["locality"])
+    if complaint.reasons and not input_guard.usable(complaint.text):
+        return None
+    return {**dict(row), "complaint":complaint.text, "locality":locality.text, "policy_run_id":p.run_id, "category_id":p.category.category_id,
             "policy_confidence":p.confidence}
 
 
@@ -106,7 +111,7 @@ def scan(path,ticket_id):
     state,decision="blocked","A routine, active, policy-approved ticket is required."
     stamp=None
     try:
-        ds=datasets.load_datasets()
+        ds=datasets.load_datasets(path=path)
         stamp=memory_agent.fingerprint(ds)
         with transaction(path) as db:
             source, candidates=_source_and_candidates(db,ticket_id,ds)
@@ -129,7 +134,7 @@ def scan(path,ticket_id):
     with transaction(path,write=True) as db:
         if state in ("matches","no_match"):
             try:
-                fresh=datasets.load_datasets()
+                fresh=datasets.load_datasets(db=db)
                 current=_case(db,ticket_id,fresh)
                 if (not current or current["policy_run_id"]!=source["policy_run_id"]
                     or memory_agent.fingerprint(fresh)!=stamp):
@@ -191,7 +196,7 @@ def confirm(path,ticket_id,data):
     if data.candidate_id==ticket_id:
         raise Conflict("A ticket cannot be grouped with itself.")
     with transaction(path,write=True) as db:
-        ds=datasets.load_datasets()
+        ds=datasets.load_datasets(db=db)
         record=db.execute("SELECT payload FROM duplicate_runs WHERE id=? AND ticket=?",(data.run_id,ticket_id)).fetchone()
         if not record:
             raise Conflict("Unknown scan for this ticket. Scan again.")
@@ -232,7 +237,7 @@ def dissolve(path,gid,confirmed):
     if not confirmed:
         raise Conflict("Explicit officer confirmation is required.")
     with transaction(path,write=True) as db:
-        ds=datasets.load_datasets()
+        ds=datasets.load_datasets(db=db)
         group=_group_view(db,gid,ds)
         if not group:
             raise Conflict("Incident does not exist or requires restricted review.")
@@ -244,7 +249,7 @@ def dissolve(path,gid,confirmed):
 
 def list_groups(path):
     try:
-        ds=datasets.load_datasets()
+        ds=datasets.load_datasets(path=path)
     except datasets.DatasetError:
         return {"groups":[],"withheld":None,"message":"Category master unavailable; associations withheld."}
     with transaction(path) as db:
@@ -255,7 +260,7 @@ def list_groups(path):
 
 def alerts(path):
     try:
-        ds=datasets.load_datasets()
+        ds=datasets.load_datasets(path=path)
     except datasets.DatasetError:
         return []
     with transaction(path) as db:
@@ -273,7 +278,7 @@ def alerts(path):
 
 def audit(path):
     try:
-        ds=datasets.load_datasets()
+        ds=datasets.load_datasets(path=path)
     except datasets.DatasetError:
         ds=None
     with transaction(path) as db:

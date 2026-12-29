@@ -35,6 +35,12 @@ class PolicyDecision(BaseModel):
     rule_codes: list[str]
     reasoning: str
     latency_ms: int
+    policy_version: str = "V1"
+    taluka: str | None = None
+    due_at: str | None = None
+    missing_fields: list[dict] = Field(default_factory=list)
+    evidence_mode: Literal["original","before_after","officer_note"] = "original"
+    escalation_hours: tuple[int,int] = (24,12)
 
 class PolicyConsent(BaseModel):
     model_config = ConfigDict(extra="forbid")

@@ -5,6 +5,7 @@ import re
 import httpx
 from pydantic import ValidationError
 from backend.schemas.intake import IntakeRequest, IntakeExtraction, IntakeResponse
+from backend.core import input_guard
 
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
 ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/interactions"
@@ -169,10 +170,7 @@ NUMBER = re.compile(
 
 
 def redact(text: str) -> str:
-    return NUMBER.sub(
-        "[number removed]",
-        EMAIL.sub("[email removed]", text)
-    )
+    return input_guard.redact(text)
 
 
 def config():
@@ -234,7 +232,7 @@ def gemini_extract(
     safe_history = [
         {
             "role": message.role,
-            "text": redact(message.text)
+            "text": input_guard.screen(message.text).text or "[untrusted instruction omitted]"
         }
         for message in data.messages
     ]
@@ -400,18 +398,18 @@ def build_response(
     latency_ms: int
 ):
 
-    complaint = redact(extracted.complaint).strip()
+    complaint = input_guard.screen(extracted.complaint).text.strip()
 
-    locality = redact(extracted.locality).strip()
+    locality = input_guard.screen(extracted.locality).text.strip()
 
     missing = []
 
-    if len(complaint) < 5:
+    if not input_guard.usable(complaint):
         missing.append("complaint")
 
     if (
         len(locality) < 2
-        or locality in ("[number removed]", "[email removed]")
+        or not input_guard.PLACEHOLDER.sub("", locality).strip()
     ):
         missing.append("locality")
 
@@ -427,7 +425,7 @@ def build_response(
 
     reply = redact(extracted.assistant_reply).strip()
 
-    if not reply or UNSUITABLE_REPLY.search(reply):
+    if not reply or UNSUITABLE_REPLY.search(reply) or input_guard.screen(reply).reasons:
         reply = fallback
 
     review = (
@@ -444,9 +442,9 @@ def build_response(
         missing_fields=missing,
         complaint=complaint,
         locality=locality,
-        duration=redact(extracted.duration),
+        duration=input_guard.screen(extracted.duration).text,
         category_hint=(
-            redact(extracted.category_hint)
+            input_guard.screen(extracted.category_hint).text
             or "Needs classification"
         ),
         review=review,

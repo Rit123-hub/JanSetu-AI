@@ -138,11 +138,25 @@ def load_index(dataset, path=None):
         raise MemoryUnavailable("Index not built. Run python -m backend.agents.memory_agent build")
     try:
         with np.load(path, allow_pickle=False) as saved:
-            if saved["fingerprint"].item() != fingerprint(dataset) or saved["model"].item() != MODEL:
+            if saved["model"].item() != MODEL:
+                raise MemoryUnavailable("Embedding model changed. Rebuild the memory index.")
+            saved_ids=saved["ids"].tolist()
+            requested=[r["grievance_id"] for r in rows]
+            if saved["fingerprint"].item() == fingerprint(dataset) and saved_ids == requested:
+                vectors=normalized(saved["vectors"],len(rows))
+            elif dataset.version != "V1":
+                # Reuse only a verified original synthetic corpus, never newly protected rows.
+                base=datasets.load_datasets()
+                original=[r["grievance_id"] for r in allowed_history(base)]
+                if saved["fingerprint"].item()!=fingerprint(base) or saved_ids!=original:
+                    raise MemoryUnavailable("Updated policy requires rebuilding the verified index.")
+                positions={id:i for i,id in enumerate(original)}
+                if any(id not in positions for id in requested):
+                    raise MemoryUnavailable("Newly permitted history requires rebuilding the index.")
+                original_vectors=normalized(saved["vectors"],len(original))
+                vectors=normalized(original_vectors[[positions[id] for id in requested]],len(requested))
+            else:
                 raise MemoryUnavailable("Historical data or policy changed. Rebuild the memory index.")
-            if saved["ids"].tolist() != [r["grievance_id"] for r in rows]:
-                raise MemoryUnavailable("Index source IDs changed. Rebuild the memory index.")
-            vectors = normalized(saved["vectors"], len(rows))
     except (OSError, ValueError, KeyError, EOFError, TypeError, BadZipFile):
         raise MemoryUnavailable("Index unreadable. Rebuild the memory index.") from None
     return rows, vectors

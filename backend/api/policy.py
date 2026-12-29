@@ -1,22 +1,25 @@
 from fastapi import APIRouter, HTTPException, Request, Query
 from backend.schemas.policy import PolicyConsent, PolicyDecision
-from backend.services import datasets, policy, grievances
+from backend.services import datasets, policy, grievances, live_policy
+from pydantic import BaseModel, ConfigDict
+from typing import Literal
 from backend.agents.policy_agent import threshold
 from backend.agents.intake_agent import config
 from backend.core.database import transaction
+from backend.core import input_guard
 
 router=APIRouter(prefix="/api",tags=["Safety and policy"])
 
-def get_dataset():
+def get_dataset(request):
     try:
-        return datasets.load_datasets()
+        return datasets.load_datasets(path=request.app.state.database)
     except datasets.DatasetError as exc:
         raise HTTPException(503,str(exc)) from None
 
 @router.get("/datasets/status")
 def dataset_status(request: Request):
     try:
-        dataset=datasets.load_datasets()
+        dataset=datasets.load_datasets(path=request.app.state.database)
     except datasets.DatasetError as exc:
         return {"loaded":False,"message":str(exc),"categories":0,"departments":0,"historical_cases":0}
     return {"loaded":True,"message":"Official synthetic mock data loaded",
@@ -26,23 +29,32 @@ def dataset_status(request: Request):
         "identity_hiding_categories":sum(c.identity_hiding for c in dataset.categories.values())}
 
 @router.get("/categories")
-def categories():
-    return list(get_dataset().categories.values())
+def categories(request: Request):
+    return list(get_dataset(request).categories.values())
 
 @router.get("/departments")
-def departments():
-    return [datasets.public_department(row) for row in get_dataset().departments.values()]
+def departments(request: Request):
+    return [datasets.public_department(row) for row in get_dataset(request).departments.values()]
 
 @router.get("/history")
-def history(category_id:str|None=None,offset:int=Query(0,ge=0),limit:int=Query(20,ge=1,le=100)):
-    records=get_dataset().history
+def history(request: Request,category_id:str|None=None,offset:int=Query(0,ge=0),limit:int=Query(20,ge=1,le=100)):
+    ds=get_dataset(request)
+    records=ds.history
     if category_id:
         records=[r for r in records if r["category_id"]==category_id]
     def public(row):
         result=dict(row)
-        if datasets.field_bool(row["sensitive"]) or datasets.field_bool(row["identity_hiding"]):
+        if datasets.field_bool(row["sensitive"]) or datasets.field_bool(row["identity_hiding"]) or ds.categories[row["category_id"]].sensitive or ds.categories[row["category_id"]].identity_hiding:
             for key in ("complaint_text","resolution_text","broad_location_taluka","broad_location_locality","citizen_feedback"):
                 result[key]="Restricted"
+        else:
+            fields=("complaint_text","resolution_text","broad_location_taluka","broad_location_locality","citizen_feedback")
+            if input_guard.historical_reasons(row, (*fields,"category","subcategory","resolution_actor","status","grievance_id")):
+                for key in (*fields,"category","subcategory","resolution_actor"):
+                    result[key]="Withheld by input safety screening"
+            else:
+                for key in fields:
+                    result[key]=input_guard.redact(result[key])
         return result
     return {"total":len(records),"items":[public(r) for r in records[offset:offset+limit]],"source":"Official synthetic mock history"}
 
@@ -64,3 +76,27 @@ def run_policy(ticket_id:str,data:PolicyConsent,request:Request):
         return policy.assess(request.app.state.database,ticket_id,True)
     except grievances.MissingTicket as exc:
         raise HTTPException(404,str(exc)) from None
+
+
+class Activation(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    version: Literal["V2","V3","V4"]
+    invalid: Literal["duplicate_id","unknown_department","unknown_field","unsafe_closure"] | None = None
+
+@router.get("/policy/updates")
+def update_status(request:Request):
+    return live_policy.status(request.app.state.database)
+
+@router.post("/policy/activate")
+def activate(data:Activation,request:Request):
+    try:
+        return live_policy.activate(request.app.state.database,data.version,data.invalid)
+    except live_policy.UpdateError as exc:
+        raise HTTPException(422,str(exc)) from None
+
+@router.get("/policy/intake-schema")
+def intake_schema(request:Request):
+    path=request.app.state.database
+    with transaction(path) as db:
+        version=live_policy.active_version(db)
+    return {"active_version":version,"talukas":list(live_policy.TALUKAS)}

@@ -6,7 +6,7 @@ import csv
 from datetime import date
 import os
 from pathlib import Path
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from backend.schemas.policy import CategoryRule
 
 DEFAULT_DIR = Path(__file__).resolve().parents[2]/"data"/"raw"
@@ -51,8 +51,25 @@ class Dataset:
     categories: dict
     departments: dict
     history: list
+    version: str = "V1"
+    fields: dict = field(default_factory=dict)
+    local_rules: dict = field(default_factory=dict)
+    extensions: dict = field(default_factory=dict)
 
-def load_datasets(root=None):
+    def effective(self, category_id, taluka=None):
+        master = self.categories.get(category_id)
+        local = self.local_rules.get((category_id, taluka))
+        if master is None or local is None:
+            return master, False
+        department = self.departments[local["department_id"]]
+        return master.model_copy(update={
+            "responsible_department_id": department["department_id"],
+            "responsible_department": department["department_name"],
+            "default_assignee": department["department_name"] + " - Duty Officer (Demo)",
+            "sla_days": local["sla_days"],
+        }), local["require_review"]
+
+def _load_base(root=None):
     root=Path(root) if root is not None else data_dir()
     categories=read_csv(root,CATEGORIES,CategoryRule.model_fields,"category_id")
     departments=read_csv(root,DEPARTMENTS,
@@ -100,3 +117,15 @@ def load_datasets(root=None):
 
 def public_department(row):
     return {k:row[k] for k in ("department_id","department_name","service_scope","jurisdiction_type","jurisdiction_mapping","contact_channel","mock_webhook_id","notes")}
+
+
+def load_datasets(root=None, *, path=None, db=None):
+    base = _load_base(root)
+    if path is None and db is None:
+        return base
+    from backend.services.live_policy import active_dataset
+    if db is not None:
+        return active_dataset(db, base)
+    from backend.core.database import transaction
+    with transaction(path) as conn:
+        return active_dataset(conn, base)

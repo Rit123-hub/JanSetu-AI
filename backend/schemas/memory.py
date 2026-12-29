@@ -46,6 +46,7 @@ class MemoryRun(BaseModel):
     matches: list[MatchRef] = Field(default_factory=list)
     brief_status: Literal["not_requested", "generated", "unavailable", "no_resolved_evidence", "blocked"] = "not_requested"
     brief_model: str | None = None
+    quarantined_records: int = Field(default=0, ge=0)
     decision: str
     latency_ms: int = Field(ge=0)
 

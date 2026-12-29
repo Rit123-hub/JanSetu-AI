@@ -1,7 +1,9 @@
 from fastapi import APIRouter, HTTPException, Request
 from backend.schemas.grievance import Complaint, Decision, QueueItem, Ticket, TicketSubmission
-from backend.services import grievances, policy
-from backend.core import security
+from backend.services import grievances, policy, live_policy
+from pydantic import BaseModel, ConfigDict, Field, JsonValue
+from backend.core import security, input_guard
+from backend.services import security_audit
 from backend.workflows import orchestrator
 
 router = APIRouter(prefix="/api", tags=["Grievances"])
@@ -9,7 +11,8 @@ router = APIRouter(prefix="/api", tags=["Grievances"])
 @router.post("/tickets", status_code=201, response_model=Ticket)
 def create(data: TicketSubmission, request: Request):
     path=request.app.state.database
-    ticket=grievances.create(path, data,issue_code=request.app.state.enforce_auth)
+    try: ticket=grievances.create(path, data,issue_code=request.app.state.enforce_auth)
+    except live_policy.UpdateError as exc: raise HTTPException(422,str(exc)) from None
     policy.assess(path,ticket["id"],data.policy_consent)
     if request.app.state.worker_enabled:
         try:orchestrator.enqueue(path,ticket["id"],source="citizen_submission")
@@ -65,8 +68,11 @@ def seed(request: Request):
     return grievances.seed_demo(request.app.state.database)
 
 @router.post("/intake/preview")
-def preview(data: Complaint):
+def preview(data: Complaint, request: Request):
     from backend.agents.intake_preview import preview as make_preview
+    screens = [input_guard.screen(data.complaint), input_guard.screen(data.locality)]
+    security_audit.add(request.app.state.database, "intake_preview",
+                       {r for s in screens for r in s.reasons}, private=any(s.private for s in screens))
     return make_preview(data)
 
 @router.get("/tickets/{ticket_id}/progress")
@@ -88,3 +94,21 @@ def progress(ticket_id:str,request:Request):
             "interrupted":"Analysis requires officer attention."
         }.get(r["state"],"Waiting for review.")}
     except grievances.MissingTicket:raise HTTPException(404,"Tracking ID not found") from None
+
+
+class PolicyDetails(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    taluka:str|None=Field(default=None,max_length=80)
+    answers:dict[str,JsonValue]=Field(default_factory=dict,max_length=30)
+    verification_code:str=Field(default="",max_length=128,repr=False)
+
+@router.post("/tickets/{ticket_id}/policy-details",response_model=Ticket)
+def update_policy_details(ticket_id:str,data:PolicyDetails,request:Request):
+    if not security.active_session(request):
+        security.verify_citizen(request,ticket_id,data.verification_code)
+    try:
+        path=request.app.state.database
+        live_policy.details(path,ticket_id,data.taluka,data.answers)
+        return policy.public_ticket(path,grievances.get(path,ticket_id))
+    except live_policy.UpdateError as exc:
+        raise HTTPException(422,str(exc)) from None

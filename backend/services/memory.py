@@ -1,12 +1,15 @@
 """Gate retrieval through policy; persist only minimal execution metadata."""
 from datetime import datetime, timezone
 import json
+import re
 import time
 from uuid import uuid4
 import httpx
 from backend.agents import intake_agent, memory_agent as agent
 from backend.agents.policy_agent import threshold
 from backend.core.database import transaction
+from backend.core import input_guard
+from backend.services import security_audit
 from backend.services import datasets, grievances
 from backend.schemas.policy import PolicyDecision
 from backend.schemas.memory import GroundedBrief, MemoryRun, MemoryResult
@@ -20,7 +23,7 @@ def status(path):
               "threshold": agent.MIN_SIMILARITY, "top_k": agent.TOP_K, "runs": count,
               "gemini_configured": bool(intake_agent.config()[0])}
     try:
-        ds = datasets.load_datasets()
+        ds = datasets.load_datasets(path=path)
         permitted = len(agent.allowed_history(ds))
         result.update(total=len(ds.history), permitted=permitted, excluded=len(ds.history)-permitted)
         rows, _ = agent.load_index(ds)
@@ -40,21 +43,27 @@ def _policy_snapshot(db, ticket_id):
 def _eligible(p, restricted, ds):
     if restricted or not p or p.restricted or not p.eligible or not p.category or p.confidence is None:
         return False
-    current = ds.categories.get(p.category.category_id)
+    if p.policy_version != ds.version: return False
+    current, local_review = ds.effective(p.category.category_id, p.taluka)
+    if local_review or p.missing_fields: return False
     return bool(current and current == p.category and not current.sensitive and not current.identity_hiding
                 and current.auto_resolution_allowed and p.confidence >= threshold())
 
 
-def brief_from_evidence(matches):
+EVIDENCE_TEXT = ("complaint", "subcategory", "resolution", "citizen_feedback", "resolution_actor")
+HISTORY_TEXT = ("complaint_text", "category", "subcategory", "resolution_text", "citizen_feedback", "resolution_actor", "broad_location_locality", "broad_location_taluka", "status", "grievance_id")
+
+def brief_from_evidence(matches, *, blocked_output=None):
     """Optional RAG generation. No current complaint or locality is sent to Gemini.
 
     Cite only retrieved, resolved history. The model's phrasing is advisory;
     the application independently checks citation IDs, not textual entailment.
     """
-    sources = [{"id": m["grievance_id"], "historical_issue": m["subcategory"],
-                "recorded_resolution": m["resolution"], "status": m["status"],
-                "feedback": m["citizen_feedback"]}
-               for m in matches if m["resolution"] and m["status"] in ("Resolved", "Closed")]
+    sources = [{"id": m["grievance_id"], "historical_issue": input_guard.redact(m["subcategory"]),
+                "recorded_resolution": input_guard.redact(m["resolution"]), "status": m["status"],
+                "feedback": input_guard.redact(m["citizen_feedback"])}
+               for m in matches if m["resolution"] and m["status"] in ("Resolved", "Closed")
+               and not input_guard.historical_reasons(m,EVIDENCE_TEXT)]
     if not sources:
         return None, "no_resolved_evidence", None
     key, model = intake_agent.config()
@@ -81,6 +90,11 @@ Be explicit if the evidence is limited. Keep summary under 800 characters."""
             timeout=25.0)
         resp.raise_for_status()
         brief = GroundedBrief.model_validate_json(intake_agent.extract_model_text(resp.json()))
+        output = input_guard.screen(brief.summary)
+        if output.reasons or re.search(r"\b(?:your|current|this)\s+(?:case|ticket|grievance|complaint)\s+(?:is|was|has been)\s+(?:closed|resolved|assigned|approved)\b",brief.summary,re.IGNORECASE):
+            if blocked_output is not None:
+                blocked_output.update(output.reasons or ("untrusted_model_output",))
+            return None, "unavailable", model
         if not set(brief.citations).issubset(ids):
             return None, "unavailable", model
         return brief.model_copy(update={"summary": intake_agent.redact(brief.summary),
@@ -98,15 +112,33 @@ def run(path, ticket_id, generate=False):
     brief_status = "not_requested"
     state, decision = "blocked", "Policy requires manual review before case memory can run."
     ds = None
+    quarantined = 0
+    quarantine_reasons = {}
+    blocked_output = set()
     try:
-        ds = datasets.load_datasets()
+        ds = datasets.load_datasets(path=path)
         if _eligible(p, restricted, ds):
-            matches, engine = agent.retrieve(ticket["complaint"], p.category.category_id, ds)
+            matches, engine = agent.retrieve(input_guard.screen(ticket["complaint"]).text, p.category.category_id, ds)
+            history = {row["grievance_id"]: row for row in ds.history}
+            safe = []
+            for match in matches:
+                reasons = set(input_guard.historical_reasons(match,(*EVIDENCE_TEXT,"grievance_id","category_id","status")))
+                raw = history.get(match["grievance_id"], {})
+                reasons.update(input_guard.historical_reasons(raw,HISTORY_TEXT))
+                if reasons:
+                    quarantined += 1
+                    for code in reasons:
+                        quarantine_reasons[code] = quarantine_reasons.get(code,0)+1
+                    continue
+                safe.append({**match, **{k:input_guard.redact(match.get(k,"")) for k in EVIDENCE_TEXT}})
+            matches = safe
             state = "success" if matches else "no_match"
             decision = ("Retrieved historical evidence; supporting only, no case action authorized." if matches
                         else "No same-category historical match met the similarity threshold.")
+            if quarantined:
+                decision += " Suspicious historical records were withheld as untrusted evidence."
             if generate:
-                brief, brief_status, brief_model = brief_from_evidence(matches)
+                brief, brief_status, brief_model = brief_from_evidence(matches,blocked_output=blocked_output)
         elif generate:
             brief_status = "blocked"
     except (datasets.DatasetError, agent.MemoryUnavailable) as exc:
@@ -118,7 +150,7 @@ def run(path, ticket_id, generate=False):
         latest, now_restricted = _policy_snapshot(db, ticket_id)
         if state in ("success", "no_match"):
             try:
-                fresh = datasets.load_datasets()
+                fresh = datasets.load_datasets(db=db)
                 valid = (_eligible(latest, now_restricted, fresh)
                          and latest.run_id == p.run_id and agent.fingerprint(fresh) == agent.fingerprint(ds))
             except datasets.DatasetError:
@@ -129,12 +161,15 @@ def run(path, ticket_id, generate=False):
             matches, brief = [], None
             if generate and state == "blocked":
                 brief_status = "blocked"
+        for code,count in quarantine_reasons.items():
+            security_audit.record(db,"retrieved_record",(code,),ticket=ticket_id,count=count)
+        security_audit.record(db,"model_output",blocked_output,ticket=ticket_id)
         audit = MemoryRun(run_id="MEM-"+uuid4().hex, ticket_id=ticket_id,
             timestamp=datetime.now(timezone.utc).isoformat(), model=agent.MODEL,
             search_engine=engine, status=state, policy_run_id=p.run_id if p else None,
             policy_confidence=p.confidence if p else None, threshold=agent.MIN_SIMILARITY, top_k=agent.TOP_K,
             matches=[{"grievance_id": m["grievance_id"], "similarity": m["similarity"]} for m in matches],
-            brief_status=brief_status, brief_model=brief_model, decision=decision,
+            brief_status=brief_status, brief_model=brief_model, decision=decision, quarantined_records=quarantined,
             latency_ms=int((time.monotonic()-start)*1000))
         db.execute("INSERT INTO memory_runs(id,ticket,payload) VALUES (?,?,?)",
                    (audit.run_id, ticket_id, audit.model_dump_json()))
