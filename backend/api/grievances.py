@@ -59,6 +59,8 @@ def decide(ticket_id: str, data: Decision, request: Request):
         else:security.verify_citizen(request,ticket_id,data.verification_code)
         if policy.is_restricted(path,ticket_id):
             raise HTTPException(403,"Restricted case requires an authorized human review workflow; this local demo cannot process its resolution.")
+        if data.action=="reopen" and request.app.state.enforce_auth and data.resolution_anchor is None:
+            raise HTTPException(409,"Reload the case before disputing the current resolution.")
         return policy.public_ticket(path,grievances.decide(path,ticket_id,data))
     except grievances.MissingTicket as exc:
         raise HTTPException(404, str(exc)) from exc

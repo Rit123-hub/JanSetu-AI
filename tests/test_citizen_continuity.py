@@ -186,7 +186,7 @@ class CitizenContinuityTests(unittest.TestCase):
 
     def test_reopen_stops_confirmation_wait_and_fresh_completion_new_episode(self):
         ticket=self.ticket();self.resolve(ticket);self.tick(20)
-        result=self.client.post(f"/api/tickets/{ticket['id']}/decisions",json={"action":"reopen","verification_code":ticket["verification_code"]})
+        result=self.client.post(f"/api/tickets/{ticket['id']}/decisions",json={"action":"reopen","verification_code":ticket["verification_code"],"resolution_anchor":self.current(ticket)["resolution_anchor"]})
         self.assertEqual(result.json()["status"],"Reopened")
         self.assertIsNone(result.json()["followup"])
         self.assertEqual(self.tick(30)["waiting"],0)

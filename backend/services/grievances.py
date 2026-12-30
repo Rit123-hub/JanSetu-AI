@@ -21,7 +21,7 @@ class RestrictedCase(Exception):
 TRANSITIONS = {
     "resolve": ({"Awaiting review", "Reopened"}, "Awaiting confirmation", "Officer"),
     "confirm": ({"Awaiting confirmation"}, "Closed", "Citizen"),
-    "reopen": ({"Awaiting confirmation"}, "Reopened", "Citizen"),
+    "reopen": ({"Awaiting confirmation", "Closed"}, "Reopened", "Citizen"),
 }
 
 def _view(db, ticket_id):
@@ -82,6 +82,16 @@ def decide(path: Path, ticket_id: str, data: Decision):
         current = _view(db, ticket_id)
         if db.execute("SELECT 1 FROM policy_runs WHERE ticket=? AND restricted=1 LIMIT 1",(ticket_id,)).fetchone():
             raise RestrictedCase("Restricted case requires authorized human review.")
+        from backend.services import accountability
+        anchor=None
+        if data.action=="reopen":
+            anchor=accountability.resolution_anchor(db,ticket_id)
+            if accountability.dispute_processed(db,ticket_id,data.resolution_anchor):
+                return current  # authenticated retry of the same dispute
+            if data.resolution_anchor is not None and data.resolution_anchor!=anchor:
+                raise InvalidTransition("Resolution changed. Reload before disputing.")
+            if not anchor:
+                raise InvalidTransition("No reported resolution to dispute.")
         if data.action in ("resolve","confirm"):
             from backend.services.memory import _policy_snapshot
             current_policy,_ = _policy_snapshot(db,ticket_id)
@@ -110,11 +120,17 @@ def decide(path: Path, ticket_id: str, data: Decision):
             raise InvalidTransition("Complete all department tasks before this grievance can be resolved or closed.")
         if current["status"] not in allowed:
             raise InvalidTransition("This action is unavailable for the current status")
+        if data.action=="resolve":
+            accountability.check_case(db,ticket_id)
+        state=accountability._state(db,ticket_id)
+        at=accountability._iso(accountability._clock(state)) if state and state["demo_clock"] else None
         db.execute("UPDATE tickets SET status=? WHERE id=?", (target, ticket_id))
         db.execute(
-            "INSERT INTO events(ticket,actor,note) VALUES (?,?,?)",
-            (ticket_id, actor, f"{target} — {note}" if note else target),
+            "INSERT INTO events(ticket,actor,note,created) VALUES (?,?,?,COALESCE(?,CURRENT_TIMESTAMP))",
+            (ticket_id, actor, f"{target} — {note}" if note else target, at),
         )
+        if data.action=="reopen":
+            accountability.on_dispute(db,ticket_id,anchor,note)
         return _view(db, ticket_id)
 
 def overview(path: Path):

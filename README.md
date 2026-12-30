@@ -53,6 +53,14 @@ and attention flags for missing replies; silence never closes a grievance.
 See [UPGRADE_EXTENSION05.md](UPGRADE_EXTENSION05.md) for installation, demo
 timers, testing, and limitations. Extension 03 remains separate.
 
+## HackFusion Extension 07
+
+Case accountability adds a retained per-grievance owner/deadline timeline,
+citizen-dispute and missed-SLA escalation, in-app owner notifications and
+a senior-tier human-intervention flag. The isolated simulated clock demonstrates
+the full chain without changing real case deadlines. See
+[UPGRADE_EXTENSION07.md](UPGRADE_EXTENSION07.md) for installation, tests and demo.
+
 ## Windows / VS Code
 
 For an existing installation with Extension 04, use the incremental
