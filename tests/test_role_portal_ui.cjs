@@ -13,6 +13,7 @@ const ctx={document:{getElementById:id=>id==="main"?root:nodes[id]||null,querySe
  navigator:{onLine:true},window:{scrollTo(){},addEventListener(){}},setTimeout:()=>1,clearTimeout(){},setInterval:()=>1,clearInterval(){},console,
  fetch:async(path,opts)=>{requests.push({path,opts});let data={},ok=true,status=200;
   if(path==="/api/auth/status")data={authenticated,configured:true};
+  else if(path==="/api/citizen/auth/status")data={authenticated:false,account:null};
   else if(path==="/api/auth/login"){if(JSON.parse(opts.body).password==="demo-password"){authenticated=true;data={authenticated:true}}else{ok=false;status=401;data={detail:"Incorrect officer password."}}}
   else if(path==="/api/auth/logout"){authenticated=false;data={authenticated:false}}
   else if(path==="/api/overview"){assert(authenticated);assert.equal(opts.credentials,"same-origin");officerViews++;data={}}
@@ -41,7 +42,7 @@ run('clearVoice=()=>{};renderOfficer=async()=>{await api("/api/overview");root.i
  // Entry page after a reload may have a cookie, but choosing citizen must revoke it.
  await run('navigate("welcome")');assert(authenticated);
  storage.set("jansetu-case-ids",'["JS-test"]');storage.set("jansetu-verify-JS-test","private-test-code");
- await nodes.chooseCitizen.onclick();
+ await nodes.chooseCitizen.onclick();await nodes.guestAccess.onclick();
  assert(!authenticated);assert(!nodes.citizenNav.hidden&&nodes.officerNav.hidden);assert.equal(nodes.roleButton.textContent,"Switch workspace");
  assert.equal(storage.get("jansetu-verify-JS-test"),"private-test-code");
  // Even if another tab signs in, citizen calls omit the officer cookie.
@@ -52,7 +53,7 @@ run('clearVoice=()=>{};renderOfficer=async()=>{await api("/api/overview");root.i
  await run('navigate("track","JS-test")');assert(!authenticated);assert(nodes.officerNav.hidden&&!nodes.citizenNav.hidden);assert.equal(run("currentTicket.id"),"JS-test");
  await run('navigate("welcome")');
  // Offline entry still works with no server or officer-only call.
- ctx.navigator.onLine=false;await nodes.chooseCitizen.onclick();assert(!nodes.citizenNav.hidden&&nodes.officerNav.hidden);
+ ctx.navigator.onLine=false;await nodes.chooseCitizen.onclick();await nodes.guestAccess.onclick();assert(!nodes.citizenNav.hidden&&nodes.officerNav.hidden);
  assert.equal(run("citizenSessionReady"),false);
  ctx.navigator.onLine=true;await run('api("/api/intake/status")');assert.equal(run("citizenSessionReady"),true);
  await run('navigate("welcome")');await nodes.chooseOfficer.onclick();

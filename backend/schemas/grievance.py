@@ -51,3 +51,4 @@ class Ticket(QueueItem):
     followup: CitizenFollowup | None = None
     resolution_anchor: int | None = None
     responsibility: dict | None = None
+    account_owned: bool = False

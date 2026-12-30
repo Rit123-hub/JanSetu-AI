@@ -35,7 +35,7 @@ def _view(db, ticket_id):
     from backend.services import tasks  # imported here: tasks imports this module
     return {**dict(row), "events": tasks.history(db, ticket_id, [dict(event) for event in events])}
 
-def _insert(db, data: Complaint, *, issue_code=False, verification_code=None):
+def _insert(db, data: Complaint, *, issue_code=False, verification_code=None, user_id=None):
     ticket_id = "JS-" + uuid4().hex
     complaint = input_guard.screen(data.complaint)
     locality = input_guard.screen(data.locality)
@@ -49,6 +49,8 @@ def _insert(db, data: Complaint, *, issue_code=False, verification_code=None):
     )
     security_audit.record(db, "citizen_report", set(complaint.reasons) | set(locality.reasons),
                           private=complaint.private or locality.private, ticket=ticket_id)
+    from backend.core import citizen_auth
+    citizen_auth.attach(db,ticket_id,user_id)
     result=_view(db,ticket_id)
     from backend.services import live_policy
     live_policy.set_context(db,result,getattr(data,"taluka",None),getattr(data,"answers",{}))
@@ -57,9 +59,9 @@ def _insert(db, data: Complaint, *, issue_code=False, verification_code=None):
         result["verification_code"]=issue_citizen_token(db,ticket_id,token=verification_code)
     return result
 
-def create(path: Path, data: Complaint, *, issue_code=False):
+def create(path: Path, data: Complaint, *, issue_code=False, user_id=None):
     with transaction(path, write=True) as db:
-        return _insert(db,data,issue_code=issue_code)
+        return _insert(db,data,issue_code=issue_code,user_id=user_id)
 
 def get(path: Path, ticket_id: str):
     with transaction(path) as db:

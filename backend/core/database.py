@@ -96,6 +96,25 @@ CREATE TABLE IF NOT EXISTS incident_events (
     payload TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS citizen_users (
+ id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+ full_name TEXT NOT NULL, email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+ phone TEXT NOT NULL DEFAULT '', password_hash TEXT NOT NULL,
+ role TEXT NOT NULL DEFAULT 'citizen' CHECK(role='citizen'),
+ is_active INTEGER NOT NULL DEFAULT 1 CHECK(is_active IN (0,1)),
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS citizen_sessions (
+ token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES citizen_users(id), expires REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS citizen_ticket_owners (
+ ticket TEXT PRIMARY KEY REFERENCES tickets(id), user_id TEXT NOT NULL REFERENCES citizen_users(id)
+);
+CREATE INDEX IF NOT EXISTS citizen_owners_user ON citizen_ticket_owners(user_id);
+CREATE TABLE IF NOT EXISTS citizen_auth_attempts (
+ kind TEXT NOT NULL, subject_hash TEXT NOT NULL, attempted_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS citizen_attempts_kind ON citizen_auth_attempts(kind,attempted_at);
 CREATE TABLE IF NOT EXISTS officer_sessions (
  token_hash TEXT PRIMARY KEY, expires REAL NOT NULL, password_tag TEXT NOT NULL
 );

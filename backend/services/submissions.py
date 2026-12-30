@@ -8,6 +8,7 @@ import time
 from uuid import uuid4
 
 from backend.core.database import transaction
+from backend.core import citizen_auth
 from backend.services import grievances, policy, tasks
 from backend.workflows import orchestrator
 
@@ -25,7 +26,7 @@ def _hash(key, purpose, value=b""):
     return hmac.new(bytes.fromhex(key),purpose+b"\0"+value,hashlib.sha256).hexdigest()
 
 
-def register(path,data,key,*,issue_code,worker_enabled):
+def register(path,data,key,*,issue_code,worker_enabled,user_id=None):
     if not KEY.fullmatch(key or ""):
         raise ValueError("Idempotency-Key must be a private 64-character lowercase hexadecimal value.")
     key_hash=hashlib.sha256(bytes.fromhex(key)).hexdigest()
@@ -41,6 +42,8 @@ def register(path,data,key,*,issue_code,worker_enabled):
             if not hmac.compare_digest(receipt["request_hash"],request_hash):
                 raise Conflict("This submission key is already reserved for a different report. Do not generate a second key to retry.")
             ticket_id=receipt["ticket"]
+            if citizen_auth.owner(db,ticket_id)!=user_id:
+                raise Conflict("This submission belongs to another session. Resume it in the original citizen workspace.")
             if receipt["state"]=="done":
                 terminal=True
             elif receipt["state"]=="processing" and receipt["claimed_at"]>now-LEASE_SECONDS:
@@ -48,7 +51,7 @@ def register(path,data,key,*,issue_code,worker_enabled):
             else:
                 terminal=False
         else:
-            ticket=grievances._insert(db,data,issue_code=issue_code,verification_code=code)
+            ticket=grievances._insert(db,data,issue_code=issue_code,verification_code=code,user_id=user_id)
             ticket_id=ticket["id"]
             db.execute("INSERT INTO submission_receipts(key_hash,request_hash,ticket,state) VALUES (?,?,?,'pending')",
                        (key_hash,request_hash,ticket_id))

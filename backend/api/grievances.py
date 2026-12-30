@@ -5,7 +5,7 @@ from fastapi.responses import JSONResponse
 from backend.schemas.grievance import Complaint, Decision, QueueItem, Ticket, TicketSubmission
 from backend.services import grievances, policy, live_policy, submissions
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
-from backend.core import security, input_guard
+from backend.core import security, input_guard, citizen_auth
 from backend.services import security_audit
 from backend.workflows import orchestrator
 
@@ -14,10 +14,14 @@ router = APIRouter(prefix="/api", tags=["Grievances"])
 @router.post("/tickets", status_code=201, response_model=Ticket)
 def create(data: TicketSubmission, request: Request, response: Response):
     path=request.app.state.database
+    account=citizen_auth.active(request)
+    if request.cookies.get(citizen_auth.COOKIE) and not account:
+        raise HTTPException(401,"Citizen session expired. Sign in again before submitting.")
+    user_id=account["id"] if account else None
     key=request.headers.get("Idempotency-Key")
     if key is not None:
         try:
-            ticket,fresh=submissions.register(path,data,key,issue_code=request.app.state.enforce_auth,worker_enabled=request.app.state.worker_enabled)
+            ticket,fresh=submissions.register(path,data,key,issue_code=request.app.state.enforce_auth,worker_enabled=request.app.state.worker_enabled,user_id=user_id)
         except submissions.Conflict as exc:raise HTTPException(409,str(exc)) from None
         except submissions.RetryLater as exc:raise HTTPException(503,str(exc),headers={"Retry-After":"5"}) from None
         except (ValueError,live_policy.UpdateError) as exc:
@@ -25,8 +29,8 @@ def create(data: TicketSubmission, request: Request, response: Response):
         if ticket is None:
             return JSONResponse({"pending":True,"message":"Registration is in progress; retry the same submission."},status_code=202,headers={"Retry-After":"5"})
         response.status_code=201 if fresh else 200
-        return policy.public_ticket(path,ticket)
-    try: ticket=grievances.create(path, data,issue_code=request.app.state.enforce_auth)
+        return {**policy.public_ticket(path,ticket),"account_owned":bool(user_id)}
+    try: ticket=grievances.create(path, data,issue_code=request.app.state.enforce_auth,user_id=user_id)
     except live_policy.UpdateError as exc: raise HTTPException(422,str(exc)) from None
     policy.assess(path,ticket["id"],data.policy_consent)
     try:tasks.auto_plan(path,ticket["id"])
@@ -34,7 +38,7 @@ def create(data: TicketSubmission, request: Request, response: Response):
     if request.app.state.worker_enabled:
         try:orchestrator.enqueue(path,ticket["id"],source="citizen_submission")
         except orchestrator.Conflict:pass
-    return policy.public_ticket(path,ticket)
+    return {**policy.public_ticket(path,ticket),"account_owned":bool(user_id)}
 
 @router.get("/queue", response_model=list[QueueItem])
 def queue(request: Request):
@@ -45,9 +49,8 @@ def queue(request: Request):
 def track(ticket_id: str, request: Request):
     try:
         path=request.app.state.database
-        if request.app.state.enforce_auth and not security.active_session(request) and not security.RANDOM_TICKET.fullmatch(ticket_id):
-            raise HTTPException(404,"Tracking ID not found")
-        return policy.public_ticket(path,grievances.get(path,ticket_id))
+        owned=security.require_tracking(request,ticket_id)
+        return {**policy.public_ticket(path,grievances.get(path,ticket_id)),"account_owned":owned}
     except grievances.MissingTicket as exc:
         raise HTTPException(404, str(exc)) from exc
 
@@ -61,7 +64,7 @@ def decide(ticket_id: str, data: Decision, request: Request):
             raise HTTPException(403,"Restricted case requires an authorized human review workflow; this local demo cannot process its resolution.")
         if data.action=="reopen" and request.app.state.enforce_auth and data.resolution_anchor is None:
             raise HTTPException(409,"Reload the case before disputing the current resolution.")
-        return policy.public_ticket(path,grievances.decide(path,ticket_id,data))
+        return {**policy.public_ticket(path,grievances.decide(path,ticket_id,data)),"account_owned":security.require_tracking(request,ticket_id)}
     except grievances.MissingTicket as exc:
         raise HTTPException(404, str(exc)) from exc
     except grievances.RestrictedCase as exc:
@@ -96,8 +99,7 @@ def preview(data: Complaint, request: Request):
 
 @router.get("/tickets/{ticket_id}/progress")
 def progress(ticket_id:str,request:Request):
-    if request.app.state.enforce_auth and not security.active_session(request) and not security.RANDOM_TICKET.fullmatch(ticket_id):
-        raise HTTPException(404,"Tracking ID not found")
+    security.require_tracking(request,ticket_id)
     try:
         path=request.app.state.database
         r=orchestrator.latest(path,ticket_id)
@@ -119,8 +121,7 @@ def progress(ticket_id:str,request:Request):
 def department_tasks(ticket_id:str,request:Request):
     """Citizen-safe task list: no owners, notes or transfer history."""
     path=request.app.state.database
-    if request.app.state.enforce_auth and not security.active_session(request) and not security.RANDOM_TICKET.fullmatch(ticket_id):
-        raise HTTPException(404,"Tracking ID not found")
+    security.require_tracking(request,ticket_id)
     try:
         if policy.is_restricted(path,ticket_id):return {"tasks":[]}
         found=tasks.view(path,ticket_id)["tasks"]
@@ -140,6 +141,6 @@ def update_policy_details(ticket_id:str,data:PolicyDetails,request:Request):
     try:
         path=request.app.state.database
         live_policy.details(path,ticket_id,data.taluka,data.answers)
-        return policy.public_ticket(path,grievances.get(path,ticket_id))
+        return {**policy.public_ticket(path,grievances.get(path,ticket_id)),"account_owned":security.require_tracking(request,ticket_id)}
     except live_policy.UpdateError as exc:
         raise HTTPException(422,str(exc)) from None

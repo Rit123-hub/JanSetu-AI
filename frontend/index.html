@@ -121,15 +121,18 @@ const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&
 const shortId=id=>id.startsWith("JS-DEMO")?id:id.slice(0,11)+"…";
 const tag=s=>'<span class="tag '+({"Awaiting review":"blue","Awaiting confirmation":"amber","Closed":"green","Reopened":"red"}[s]||"")+'">'+esc(s)+'</span>';
 const fmt=stamp=>stamp?esc(stamp+" UTC"):"";
-const labels={welcome:"Choose workspace",home:"Overview",chat:"Report a problem",track:"Track grievances",officer:"Officer dashboard",tasks:"Department tasks",hotspots:"Recurring hotspots",accountability:"Case accountability",policy:"Policy rules",memory:"Case memory",duplicates:"Duplicate incidents",predictive:"SLA intelligence",actions:"Action center",evidence:"Field evidence",followups:"Citizen follow-up",workflows:"Workflow center",security:"Security center",audit:"Audit & agents"};
+const labels={citizenEntry:"Citizen sign in",welcome:"Choose workspace",home:"Overview",chat:"Report a problem",track:"Track grievances",officer:"Officer dashboard",tasks:"Department tasks",hotspots:"Recurring hotspots",accountability:"Case accountability",policy:"Policy rules",memory:"Case memory",duplicates:"Duplicate incidents",predictive:"SLA intelligence",actions:"Action center",evidence:"Field evidence",followups:"Citizen follow-up",workflows:"Workflow center",security:"Security center",audit:"Audit & agents"};
 function notify(message,error=false){const el=$("toast");el.textContent=message;el.classList.toggle("fail",error);el.hidden=false;clearTimeout(notify.timer);notify.timer=setTimeout(()=>el.hidden=true,3800)}
 class ConnectionError extends Error {}
 async function api(path,method="GET",body,extraHeaders={}){
- // Snapshot the request role before any await; citizen requests never carry officer cookies.
- const citizenRequest=citizenPages.has(page), anonymous=!path.startsWith("/api/auth/")&&(citizenRequest||page==="welcome");
- if(citizenRequest&&!citizenSessionReady&&path!=="/health"&&!path.startsWith("/api/auth/"))await ensureCitizenSession();
+ // Snapshot the selected account; legacy requests omit cookies and account calls bind the expected citizen ID.
+ const citizenRequest=citizenPages.has(page), account=citizenRequest?citizenAccount:null;
+ const isAuth=path.startsWith("/api/auth/")||path.startsWith("/api/citizen/auth/");
+ const anonymous=!isAuth&&!account&&(citizenRequest||page==="welcome"||page==="citizenEntry");
+ const scoped=account&&!isAuth&&path.startsWith("/api/")?{"X-JanSetu-Citizen":account.id}:{};
+ if(citizenRequest&&!citizenSessionReady&&path!=="/health"&&!isAuth)await ensureCitizenSession();
  let response;
- try{response=await fetch(path,{method,credentials:anonymous?"omit":"same-origin",headers:{...(body===undefined?{}:{"Content-Type":"application/json"}),...extraHeaders},body:body===undefined?undefined:JSON.stringify(body),...(extraHeaders["Idempotency-Key"]&&globalThis.AbortSignal?.timeout?{signal:globalThis.AbortSignal.timeout(60000)}:{})})}
+ try{response=await fetch(path,{method,credentials:anonymous?"omit":"same-origin",headers:{...(body===undefined?{}:{"Content-Type":"application/json"}),...scoped,...extraHeaders},body:body===undefined?undefined:JSON.stringify(body),...(extraHeaders["Idempotency-Key"]&&globalThis.AbortSignal?.timeout?{signal:globalThis.AbortSignal.timeout(60000)}:{})})}
  catch{throw new ConnectionError("Cannot reach the backend. Check that Uvicorn is running and open /health on the same server.")}
  let val;
  try{val=await response.json()}
@@ -137,8 +140,8 @@ async function api(path,method="GET",body,extraHeaders={}){
  if(!response.ok){const error=new Error(typeof val.detail==="string"?val.detail:"Please check your input and try again.");error.status=response.status;throw error;}
  return val
 }
-function saved(){try{return JSON.parse(localStorage.getItem("jansetu-case-ids")||"[]").filter(x=>typeof x==="string").slice(0,20)}catch{return []}}
-function remember(id){try{localStorage.setItem("jansetu-case-ids",JSON.stringify([id,...saved().filter(x=>x!==id)].slice(0,20)))}catch{}}
+function saved(){try{return JSON.parse(localStorage.getItem(storageKey("jansetu-case-ids"))||"[]").filter(x=>typeof x==="string").slice(0,20)}catch{return []}}
+function remember(id){try{localStorage.setItem(storageKey("jansetu-case-ids"),JSON.stringify([id,...saved().filter(x=>x!==id)].slice(0,20)))}catch{}}
 async function clickTask(fn){if(busy)return;busy=true;try{await fn()}catch(error){notify(error.message,true)}finally{busy=false}}
 function heading(title,sub,action=""){return '<div class="heading"><div><h1>'+esc(title)+'</h1><p>'+esc(sub)+'</p></div>'+action+'</div>'}
 function footer(){return '<div class="metafooter">JanSetu AI · Local development prototype · Protected officer access · Fictional data only</div>'}
@@ -147,6 +150,14 @@ function caseTable(tickets,mode){if(!tickets.length)return '<div class="empty">N
 function connectCases(){document.querySelectorAll("[data-case]").forEach(b=>b.onclick=()=>clickTask(async()=>{const data=await api("/api/tickets/"+encodeURIComponent(b.dataset.case));if(b.dataset.mode==="officer"){officerTicket=data;await renderOfficer()}else{currentTicket=data;remember(data.id);await navigate("track")}}))}
 const citizenPages=new Set(["home","chat","track"]);
 let workspaceMode="welcome", navigationRevision=0, citizenSessionReady=false, citizenSessionCheck=null;
+let citizenAccount=null;
+function storageKey(key){return citizenAccount?key+"-"+citizenAccount.id:key}
+function setCitizenAccount(account){
+ if((citizenAccount?.id||null)===(account?.id||null)){citizenAccount=account;return}
+ clearTimeout(pendingTimer);citizenAccount=account;citizenSessionReady=false;citizenSessionCheck=null;
+ currentTicket=null;officerTicket=null;overview=null;citizenCodes.clear();draftLoaded=false;
+ intakeMode="local";consent=false;resetChat();draftWarning="";pendingError="";retryDelay=5000;
+}
 function setWorkspaceChrome(mode){
  workspaceMode=mode;
  const citizen=mode==="citizen", officer=mode==="officer", entry=!citizen&&!officer;
@@ -160,11 +171,41 @@ function setWorkspaceChrome(mode){
 }
 function renderWelcome(){
  root.innerHTML='<section class="role-intro"><h1>How can we help you?</h1><p>Choose citizen services to report and track a grievance, or sign in to the officer workspace.</p></section>'+
- '<div class="role-grid"><article class="portal-card"><div class="portal-symbol" aria-hidden="true">◎</div><h2>Citizen</h2><p>Report a local problem and follow it until you verify the outcome.</p><ul><li>Register a grievance in your language</li><li>Track progress and reminders</li><li>Confirm or dispute resolution</li></ul><button id="chooseCitizen">'+(currentPending()?"Resume citizen submission":"Continue as Citizen")+' <span aria-hidden="true">→</span></button><p>No account required. Keep your verification code private.</p></article>'+
+ '<div class="role-grid"><article class="portal-card"><div class="portal-symbol" aria-hidden="true">◎</div><h2>Citizen</h2><p>Create an account or sign in to report a problem and view your own grievances.</p><ul><li>Register a grievance in your language</li><li>Access your grievances from another device</li><li>Confirm or dispute resolution</li></ul><button id="chooseCitizen">'+(currentPending()?"Resume citizen submission":"Continue as Citizen")+' <span aria-hidden="true">→</span></button><p>No account required. Keep your verification code private.</p></article>'+
  '<article class="portal-card officer-entry"><div class="portal-symbol" aria-hidden="true">▤</div><h2>Administrator / Officer</h2><p>Review AI-assisted decisions and coordinate accountable service delivery.</p><ul><li>Review grievances and policy decisions</li><li>Manage departmental tasks and evidence</li><li>Monitor deadlines and escalations</li></ul><button id="chooseOfficer">Officer sign in <span aria-hidden="true">→</span></button><p>Restricted to authorized officers.</p></article></div>'+
  '<p class="portal-disclaimer">Fictional local demonstration. No real government department is contacted.</p>';
- $("chooseCitizen").onclick=()=>clickTask(()=>navigate(currentPending()||readLocal(DRAFT_STORAGE)?"chat":"home"));
+ $("chooseCitizen").onclick=()=>clickTask(()=>navigate("citizenEntry"));
  $("chooseOfficer").onclick=()=>clickTask(()=>navigate("officer"));
+}
+function renderCitizenEntry(register=false,notice=""){
+ setWorkspaceChrome("citizenLogin");
+ root.innerHTML=heading(register?"Create a citizen account":"Citizen sign in",register?"Your account keeps your grievances together.":"Access your grievances from any device.")+
+ '<div class="grid split"><div class="card"><h2>'+ (register?"Register":"Welcome back")+'</h2><form id="citizenAuthForm">'+
+ (register?'<label for="accountName">Full name</label><input id="accountName" autocomplete="name" maxlength="100" required><label for="accountEmail">Email</label><input id="accountEmail" type="email" autocomplete="email" maxlength="254" required><label for="accountPhone">Mobile number (optional)</label><input id="accountPhone" type="tel" maxlength="20" autocomplete="tel">':'')+
+ '<label for="accountUsername">Username</label><input id="accountUsername" required minlength="3" maxlength="32" autocomplete="username"><label for="accountPassword">Password</label><input id="accountPassword" required type="password" '+(register?'minlength="12" autocomplete="new-password"':'autocomplete="current-password"')+' maxlength="128">'+
+ (register?'<label for="accountConfirm">Confirm password</label><input id="accountConfirm" type="password" autocomplete="new-password" minlength="12" maxlength="128" required><p class="muted">Use 12 or more characters. Use fictional contact details for this local demonstration; email and phone are not verified.</p>':'')+
+ '<button style="margin-top:14px;width:100%">' +(register?"Create account":"Sign in")+'</button><p id="citizenAuthStatus" class="muted" role="status">'+esc(notice)+'</p></form><button id="accountToggle" class="secondary" style="width:100%">'+(register?"Already registered? Sign in":"New citizen? Create an account")+'</button></div>'+
+ '<div class="card"><h2>Existing grievance?</h2><p>Sign in and link an older grievance with its tracking ID and private verification code. No case history is lost.</p><button id="guestAccess" class="secondary">Legacy / demo access</button><p class="muted">Use legacy access for existing browser drafts, offline reporting and fictional accountability demonstrations. Account-linked grievances require sign-in.</p><button id="backToRoles" class="linkbutton">Choose another workspace</button></div></div>'+footer();
+ $("accountToggle").onclick=()=>renderCitizenEntry(!register);
+ $("backToRoles").onclick=()=>navigate("welcome");
+ $("guestAccess").onclick=()=>clickTask(async()=>{setCitizenAccount(null);await navigate(currentPending()||readLocal(DRAFT_STORAGE)?"chat":"home")});
+ $("citizenAuthForm").onsubmit=e=>{e.preventDefault();return clickTask(async()=>{
+  const pass=$("accountPassword"),confirm=$("accountConfirm"),message=$("citizenAuthStatus");
+  if(register&&pass.value!==confirm.value){message.textContent="Passwords do not match.";return}
+  const data={username:$("accountUsername").value,password:pass.value};
+  if(register)Object.assign(data,{full_name:$("accountName").value,email:$("accountEmail").value,phone:$("accountPhone").value});
+  try{const result=await api("/api/citizen/auth/"+(register?"register":"login"),"POST",data);
+   setCitizenAccount(result.account);await navigate(currentPending()||readLocal(DRAFT_STORAGE)?"chat":"home");
+  }catch(error){message.textContent=error.message}finally{pass.value="";if(confirm)confirm.value="";}
+ })};
+}
+async function openCitizenEntry(){
+ if(navigator.onLine!==false){
+  try{const result=await api("/api/citizen/auth/status");
+   if(result.authenticated&&result.account){setCitizenAccount(result.account);await navigate(currentPending()||readLocal(DRAFT_STORAGE)?"chat":"home");return}
+  }catch(error){if(!(error instanceof ConnectionError))throw error}
+ }
+ setCitizenAccount(null);renderCitizenEntry(false,navigator.onLine===false?"Offline: legacy drafts remain available; sign-in requires a connection.":"");
 }
 async function ensureCitizenSession(){
  if(citizenSessionReady)return;
@@ -173,6 +214,12 @@ async function ensureCitizenSession(){
    if(navigator.onLine===false)throw new ConnectionError("Offline. Your citizen draft remains available.");
    const status=await api("/api/auth/status");
    if(status.authenticated)await api("/api/auth/logout","POST");
+   if(citizenAccount){
+    const state=await api("/api/citizen/auth/status");
+    if(!state.authenticated||state.account?.id!==citizenAccount.id){
+     const error=new Error("Citizen session expired or changed. Switch workspace and sign in to your account.");error.status=401;throw error;
+    }
+   }
    access={...status,authenticated:false,role:"citizen"};
    citizenSessionReady=true;updateRole();
   })().finally(()=>{citizenSessionCheck=null});
@@ -182,6 +229,7 @@ async function ensureCitizenSession(){
 let renderHotspots;
 async function navigate(next,citizenTicketId=null){
  if(!Object.hasOwn(labels,next))return;
+ if(pendingInFlight&&!citizenPages.has(next)){notify("Wait for the current submission to finish before switching workspace.",true);return;}
  const previous=page,revision=++navigationRevision;
  clearVoice();clearTimeout(workflowRefreshTimer);page=next;
  document.querySelectorAll("[data-page]").forEach(b=>b.classList.toggle("active",b.dataset.page===next));
@@ -189,14 +237,16 @@ async function navigate(next,citizenTicketId=null){
  root.innerHTML='<div class="card empty">Loading workspace…</div>';
  try{
   if(next==="welcome"){citizenSessionReady=false;setWorkspaceChrome("welcome");renderWelcome();window.scrollTo({top:0,behavior:"instant"});return;}
+  if(next==="citizenEntry"){await openCitizenEntry();return;}
   if(adminPages.has(next)){
-   citizenSessionReady=false;setWorkspaceChrome("login");
+   setCitizenAccount(null);citizenSessionReady=false;setWorkspaceChrome("login");
    const allowed=await refreshRole();if(revision!==navigationRevision)return;
    if(!allowed){renderLogin(next);return}
    setWorkspaceChrome("officer");
   }else if(citizenPages.has(next)){
    setWorkspaceChrome("citizen");
    if(!citizenPages.has(previous)||citizenTicketId){
+    if(citizenTicketId)setCitizenAccount(null);
     const id=citizenTicketId||(next==="track"?currentTicket?.id:null);
     citizenSessionReady=false;currentTicket=null;officerTicket=null;overview=null;
     try{await ensureCitizenSession()}catch(e){if(!(e instanceof ConnectionError))throw e;}
@@ -208,10 +258,10 @@ async function navigate(next,citizenTicketId=null){
  }catch(e){if(revision!==navigationRevision)return;root.innerHTML='<div class="card"><h2>Unable to load this view</h2><p>'+esc(e.message)+'</p><button id="retry">Try again</button></div>';$("retry").onclick=()=>navigate(next,citizenTicketId)}
  if(revision===navigationRevision)window.scrollTo({top:0,behavior:"instant"});
 }
-async function trackedCases(){const results=await Promise.allSettled(saved().map(id=>api("/api/tickets/"+encodeURIComponent(id))));return results.filter(x=>x.status==="fulfilled").map(x=>x.value)}
-async function renderHome(){const tickets=await trackedCases();if(page!=="home")return;root.innerHTML=heading("Citizen services","Report community issues and stay informed about every update.")+
+async function trackedCases(){if(citizenAccount)return api("/api/citizen/tickets");const results=await Promise.allSettled(saved().map(id=>api("/api/tickets/"+encodeURIComponent(id))));return results.filter(x=>x.status==="fulfilled").map(x=>x.value)}
+async function renderHome(){const tickets=await trackedCases();if(page!=="home")return;root.innerHTML=heading(citizenAccount?"Welcome, "+citizenAccount.full_name:"Citizen services",citizenAccount?"Your personal grievance dashboard.":"Report community issues and stay informed about every update.")+
 '<div class="hero"><div><div class="eyebrow">Public service, made accessible</div><h2>Every grievance deserves a clear path to resolution.</h2><p>Describe a fictional local issue, review your complaint and track its progress until you confirm the outcome.</p><button id="start">'+(currentPending()?"Resume pending submission →":readLocal(DRAFT_STORAGE)?"Resume saved draft →":"Start a new grievance →")+'</button></div><div class="hero-art"><div class="hero-step"><div class="circle">1</div><div><strong>Describe your issue</strong><small>Guided conversational intake</small></div></div><div class="hero-step"><div class="circle">2</div><div><strong>Review &amp; submit</strong><small>Confirm the details before registration</small></div></div><div class="hero-step"><div class="circle">3</div><div><strong>Track &amp; verify</strong><small>Citizen-controlled resolution</small></div></div></div></div>'+
-'<div class="section"><div class="sectionhead"><h2>Your tracked grievances</h2><button class="linkbutton" id="trackall">View tracking →</button></div><div class="grid three">'+kpi(tickets.length,"Tracked on this browser","Saved tracking IDs")+kpi(tickets.filter(t=>t.status==="Awaiting review"||t.status==="Reopened").length,"Awaiting officer action","Review or reopened")+kpi(tickets.filter(t=>t.status==="Closed").length,"Confirmed closed","Citizen-verified")+'</div></div>'+
+'<div class="section"><div class="sectionhead"><h2>Your tracked grievances</h2><button class="linkbutton" id="trackall">View tracking →</button></div><div class="grid three">'+kpi(tickets.length,citizenAccount?"My grievances":"Tracked on this browser",citizenAccount?"Linked to your account":"Saved tracking IDs")+kpi(tickets.filter(t=>t.status==="Awaiting review"||t.status==="Reopened").length,"Awaiting officer action","Review or reopened")+kpi(tickets.filter(t=>t.status==="Closed").length,"Confirmed closed","Citizen-verified")+'</div></div>'+
 '<div class="section"><div class="sectionhead"><h2>Quick access</h2></div><div class="role-grid citizen-quick"><button class="actioncard" id="report"><span class="icon">＋</span><strong>New grievance</strong><span>Start a guided complaint conversation.</span></button><button class="actioncard" id="tracking"><span class="icon">◎</span><strong>Track an existing grievance</strong><span>Use your tracking ID and view the history.</span></button></div></div><div class="section card table-card"><div class="tabletitle"><h2>Recent grievances</h2></div>'+caseTable(tickets.slice(0,5),"citizen")+'</div>'+footer();
 $("start").onclick=$("report").onclick=()=>navigate("chat");$("trackall").onclick=$("tracking").onclick=()=>navigate("track");connectCases()}
 const translations={
@@ -344,11 +394,11 @@ function privateChatText(value){
 }
 const DRAFT_STORAGE="jansetu-draft-v1", OUTBOX_STORAGE="jansetu-pending-v1";
 let draftLoaded=false, pendingInFlight=false, pendingTimer=null, retryDelay=5000, pendingError="", draftWarning="";
-function readLocal(key){try{const raw=localStorage.getItem(key);return raw?JSON.parse(raw):null}catch{return null}}
+function readLocal(key){try{const raw=localStorage.getItem(storageKey(key));return raw?JSON.parse(raw):null}catch{return null}}
 function writeLocal(key,value){
- try{localStorage.setItem(key,JSON.stringify(value));return true}catch{return false}
+ try{localStorage.setItem(storageKey(key),JSON.stringify(value));return true}catch{return false}
 }
-function clearLocal(key){try{localStorage.removeItem(key);return true}catch{return false}}
+function clearLocal(key){try{localStorage.removeItem(storageKey(key));return true}catch{return false}}
 function currentPending(){
  const entry=readLocal(OUTBOX_STORAGE);
  return entry&&/^[a-f0-9]{64}$/.test(entry.key)&&entry.body&&typeof entry.body.locality==="string"&&typeof entry.body.complaint==="string"?entry:null;
@@ -447,7 +497,7 @@ function schedulePending(){
 }
 async function retryPending(manual=false){
  const entry=currentPending();
- if(!entry||pendingInFlight||entry.rejected&&!manual||entry.hold&&!manual)return;
+ if(!citizenPages.has(page)||!entry||pendingInFlight||entry.rejected&&!manual||entry.hold&&!manual)return;
  if(navigator.onLine===false){pendingError="Waiting for connection. Your confirmed report is saved.";refreshPendingPanel();return}
  clearTimeout(pendingTimer);pendingInFlight=true;pendingError="";refreshPendingPanel();
  let retry=true;
@@ -456,7 +506,7 @@ async function retryPending(manual=false){
   if(ticket.pending){pendingError="The server is processing the original submission. Retrying the same request.";return}
   if(!ticket.id||!/^JS-[a-f0-9]{32}$/.test(ticket.id))throw new ConnectionError("The server did not acknowledge a ticket. Retrying the original request.");
   remember(ticket.id);saveCode(ticket.id,ticket.verification_code);
-  if(!saved().includes(ticket.id)||(ticket.verification_code&&localStorage.getItem("jansetu-verify-"+ticket.id)!==ticket.verification_code)){
+  if(!saved().includes(ticket.id)||(ticket.verification_code&&localStorage.getItem(storageKey("jansetu-verify-"+ticket.id))!==ticket.verification_code)){
    pendingError="Registration acknowledged, but the browser could not save the receipt. Free storage and retry the same request.";retry=false;return;
   }
   if(currentPending()?.key===entry.key)clearLocal(OUTBOX_STORAGE);
@@ -469,7 +519,7 @@ async function retryPending(manual=false){
  }catch(error){
   const status=error.status;
   retry=!status||[408,425,429].includes(status)||status>=500;
-  if(!retry&&currentPending()?.key===entry.key)writeLocal(OUTBOX_STORAGE,{...entry,rejected:status===422,hold:true});
+  if(!retry&&currentPending()?.key===entry.key)writeLocal(OUTBOX_STORAGE,{...entry,rejected:status===422,hold:status!==401});
   pendingError=retry?"Connection or server response interrupted. The original report stays pending and will be retried.":error.message+" The saved request is retained; do not create another grievance to retry.";
  }finally{
   pendingInFlight=false;
@@ -938,26 +988,31 @@ let access={authenticated:false,configured:false},loginTarget="officer",workflow
 const citizenCodes=new Map();
 function saveCode(id,code){
  if(!code)return;citizenCodes.set(id,code);
- try{localStorage.setItem("jansetu-verify-"+id,code)}catch{}
+ try{localStorage.setItem(storageKey("jansetu-verify-"+id),code)}catch{}
 }
-function savedCode(id){try{return citizenCodes.get(id)||localStorage.getItem("jansetu-verify-"+id)||""}catch{return citizenCodes.get(id)||""}}
+function savedCode(id){try{return citizenCodes.get(id)||localStorage.getItem(storageKey("jansetu-verify-"+id))||""}catch{return citizenCodes.get(id)||""}}
 function updateRole(){
- const b=$("roleButton");if(b)b.textContent=workspaceMode==="officer"?"Officer · Sign out":"Switch workspace";
+ const b=$("roleButton");if(b)b.textContent=workspaceMode==="officer"?"Officer · Sign out":workspaceMode==="citizen"&&citizenAccount?"Citizen · Sign out":"Switch workspace";
 }
 async function refreshRole(){access=await api("/api/auth/status");updateRole();return access.authenticated}
 function renderLogin(target){
  loginTarget=target||"officer";setWorkspaceChrome("login");
  root.innerHTML=heading("Officer sign in","Authorized local-demo workspace")+
- '<div class="grid split"><div class="card"><h2>Officer access</h2><p class="muted">Sign in with the password configured in your server terminal.</p>'+
+ '<div class="grid split"><div class="card"><h2>Officer access</h2><p class="muted">Sign in with your officer username (default admin) and the existing configured password.</p>'+
  (!access.configured?'<div class="note warn">Set JANSETU_OFFICER_PASSWORD to a private password of at least 12 characters, then restart the server.</div>':'')+
- '<form id="officerLogin"><label for="officerPassword">Password</label><input type="password" id="officerPassword" autocomplete="current-password" required maxlength="256"><button style="margin-top:12px">Sign in</button></form><p id="loginStatus" class="muted" role="status"></p></div>'+
- '<div class="card"><h2>Separate access</h2><p>Citizens can register and track fictional cases without an officer account. Citizen verification requires a separate code issued on submission.</p><button id="continueCitizen" class="secondary">Return to citizen services</button></div></div>'+footer();
- $("continueCitizen").onclick=()=>clickTask(()=>navigate("home"));
+ '<form id="officerLogin"><label for="officerUsername">Username</label><input id="officerUsername" value="admin" autocomplete="username" required maxlength="64"><label for="officerPassword">Password</label><input type="password" id="officerPassword" autocomplete="current-password" required maxlength="256"><button style="margin-top:12px">Sign in</button></form><p id="loginStatus" class="muted" role="status"></p></div>'+
+ '<div class="card"><h2>Separate access</h2><p>Citizens sign in with their own account. Legacy demo cases use private verification codes.</p><button id="continueCitizen" class="secondary">Return to citizen services</button></div></div>'+footer();
+ $("continueCitizen").onclick=()=>clickTask(()=>navigate("citizenEntry"));
  $("officerLogin").onsubmit=e=>{e.preventDefault();clickTask(async()=>{
-  const pass=$("officerPassword");try{await api("/api/auth/login","POST",{password:pass.value});pass.value="";await refreshRole();await navigate(loginTarget)}catch(error){pass.value="";$("loginStatus").textContent=error.message}
+  const pass=$("officerPassword");try{await api("/api/auth/login","POST",{username:$("officerUsername").value||"admin",password:pass.value});pass.value="";await refreshRole();await navigate(loginTarget)}catch(error){pass.value="";$("loginStatus").textContent=error.message}
  })};
 }
 async function toggleRole(){
+ if(pendingInFlight){notify("Wait for the current submission to finish before signing out.",true);return;}
+ if(citizenAccount){
+  await api("/api/citizen/auth/logout","POST",undefined,{"X-JanSetu-Citizen":citizenAccount.id}).catch(e=>{if(e.status!==401)throw e});
+  setCitizenAccount(null);
+ }
  if(workspaceMode==="officer"){
   await api("/api/auth/logout","POST");access.authenticated=false;officerTicket=null;overview=null;currentTicket=null;
  }
@@ -1024,6 +1079,7 @@ async function bindCitizenProgress(ticket){
  }catch(e){if(box.isConnected)box.textContent="Analysis status not available."}
 }
 function verificationPanel(ticket){
+ if(ticket.account_owned)return '<div class="note"><strong>Account verified grievance</strong><p>Only the citizen account that owns this grievance can confirm or dispute the outcome.</p></div>';
  const code=savedCode(ticket.id);
  return '<div class="note"><strong>Citizen verification code</strong><p>Keep this private. The tracking ID alone cannot authorize closure or reopening.</p>'+
  (code?'<button id="copyVerification" class="secondary small">Copy verification code</button> <button id="showVerification" class="secondary small">Show code</button><input id="privateCode" type="password" readonly hidden style="margin-top:8px" value="'+esc(code)+'">':'<small>No code saved here. Use the code from registration; older tickets require developer recovery.</small>')+'</div>';
@@ -1045,7 +1101,7 @@ function notificationReason(reason){
 }
 function notificationPanel(ticket,officer){
  if(officer||ticket.policy?.restricted)return "";
- return '<div class="policy-card"><h3>SMS &amp; email reminders</h3><p class="muted">Optional. In-app reminders always remain available. Manage delivery using your private verification code.</p><label for="notificationCode">Private verification code</label><input id="notificationCode" type="password" autocomplete="new-password" value="'+esc(savedCode(ticket.id))+'"><button id="notificationLoad" class="secondary small" style="margin-top:8px">Manage reminders</button><div id="notificationSettings" aria-live="polite"></div></div>';
+ return '<div class="policy-card"><h3>SMS &amp; email reminders</h3><p class="muted">Optional. In-app reminders always remain available. Manage delivery using your '+(ticket.account_owned?"signed-in account.":"private verification code.")+'</p>'+(ticket.account_owned?'<input id="notificationCode" type="hidden" value="">':'<label for="notificationCode">Private verification code</label><input id="notificationCode" type="password" autocomplete="new-password" value="'+esc(savedCode(ticket.id))+'">')+'<button id="notificationLoad" class="secondary small" style="margin-top:8px">Manage reminders</button><div id="notificationSettings" aria-live="polite"></div></div>';
 }
 function notificationSettingsMarkup(data,closed){
  const cfg=data.config, prefs=data.preferences||[], active=prefs.filter(p=>p.mode===cfg.mode).map(p=>p.channel);
@@ -1113,11 +1169,11 @@ function livePolicyPanel(ticket,officer){
  const missing=p.missing_fields||[],open=ticket.status!=="Closed";
  const due=p.due_at?fmt(p.due_at):"Not calculated",overdue=open&&p.due_at&&Date.parse(p.due_at)<Date.now();
  return '<div class="policy-card"><div class="headerrow"><h3>Live policy</h3><span class="tag blue">'+esc(p.policy_version||"V1")+'</span></div><div class="forecast-grid"><div><small>Effective owner</small><strong>'+esc(p.category?.responsible_department||"Human review")+'</strong></div><div><small>Deadline (original submission)</small><strong>'+esc(due)+'</strong>'+(overdue?'<span class="tag red">Overdue · review now</span>':'')+'</div><div><small>Evidence requirement</small><strong>'+esc({"original":"Original demo rules","before_after":"Before and after photos","officer_note":"Officer work note"}[p.evidence_mode]||"Original demo rules")+'</strong></div><div><small>Supervisor / senior windows</small><strong>'+esc((p.escalation_hours||[24,12]).join(" / "))+' hours</strong></div></div>'+
- (open&&missing.length?'<p class="note">Please provide only these missing or invalid details. Your grievance and original submission date are preserved.</p><form id="policyFollowup">'+missing.map((field,i)=>'<label for="pf'+i+'">'+esc(field.prompt)+'</label>'+((field.type==="enum"||field.type==="boolean")?'<select id="pf'+i+'"><option value="">Select an answer</option>'+((field.type==="boolean")?['true','false']:field.constraint.split("|")).map(v=>'<option value="'+esc(v)+'">'+esc(field.type==="boolean"?(v==="true"?"Yes":"No"):v)+'</option>').join("")+'</select>':'<input id="pf'+i+'" type="'+(field.type==="integer"?'number':'text')+'" '+(field.type==="integer"?'step="1"':'maxlength="500"')+' placeholder="'+esc(field.constraint||"Enter answer")+'">')).join("")+(!officer?'<label for="followupCode">Private verification code</label><input id="followupCode" type="password" value="'+esc(savedCode(ticket.id))+'" autocomplete="off">':'')+'<button type="submit" style="margin-top:10px">Save missing details</button></form>':'')+'</div>';
+ (open&&missing.length?'<p class="note">Please provide only these missing or invalid details. Your grievance and original submission date are preserved.</p><form id="policyFollowup">'+missing.map((field,i)=>'<label for="pf'+i+'">'+esc(field.prompt)+'</label>'+((field.type==="enum"||field.type==="boolean")?'<select id="pf'+i+'"><option value="">Select an answer</option>'+((field.type==="boolean")?['true','false']:field.constraint.split("|")).map(v=>'<option value="'+esc(v)+'">'+esc(field.type==="boolean"?(v==="true"?"Yes":"No"):v)+'</option>').join("")+'</select>':'<input id="pf'+i+'" type="'+(field.type==="integer"?'number':'text')+'" '+(field.type==="integer"?'step="1"':'maxlength="500"')+' placeholder="'+esc(field.constraint||"Enter answer")+'">')).join("")+(!officer&&ticket.account_owned?'<input id="followupCode" type="hidden" value="">':!officer?'<label for="followupCode">Private verification code</label><input id="followupCode" type="password" value="'+esc(savedCode(ticket.id))+'" autocomplete="off">':'')+'<button type="submit" style="margin-top:10px">Save missing details</button></form>':'')+'</div>';
 }
 
 function detail(ticket,mode){if(!ticket)return '<div class="empty">Open a grievance to see its details and history.</div>';const officer=mode==="officer",canResolve=officer&&!ticket.policy?.restricted&&["Awaiting review","Reopened"].includes(ticket.status),canVerify=!officer&&!ticket.policy?.restricted&&ticket.status==="Awaiting confirmation",canDispute=!officer&&!ticket.policy?.restricted&&ticket.status==="Closed";return '<div class="headerrow"><h2 class="detailtitle">Case details</h2>'+tag(ticket.status)+'</div><span class="ticket-id">'+esc(ticket.id)+'</span><button id="copyid" class="secondary small">Copy tracking ID</button><div class="section"><h3>'+esc(ticket.locality)+'</h3><div class="casebody">'+esc(ticket.complaint)+'</div></div>'+safetyNotice(ticket.security_notice)+(officer?workflowPanel(ticket):'<div id="citizenProgress" class="note">Checking analysis status…</div>'+verificationPanel(ticket)+'<div id="citizenTasks" class="policy-card" aria-live="polite" hidden></div>')+policyPanel(ticket,officer)+followupPanel(ticket,officer)+notificationPanel(ticket,officer)+livePolicyPanel(ticket,officer)+responsibilityPanel(ticket,officer)+(officer?memoryPanel(ticket):"")+duplicatePanel(ticket,officer)+forecastPanel(ticket,officer)+evidencePanel(ticket,officer)+actionPanel(ticket,officer)+'<h2>Case history</h2><ol class="eventlist">'+ticket.events.map(event=>'<li><strong>'+esc(event.actor)+'</strong><small>'+fmt(event.created)+'</small><p>'+esc(event.note)+'</p></li>').join("")+'</ol>'+
-(canResolve?'<div class="section"><label for="resolution">Resolution note</label><textarea id="resolution" maxlength="500" placeholder="Record fictional repair or action taken."></textarea><button id="resolve" style="margin-top:10px">Send for citizen verification</button></div>':canVerify?'<div class="note">Review the officer update. Confirm closure only if the issue has been resolved.</div><label for="verifyCode">Private verification code</label><input type="password" id="verifyCode" value="'+esc(savedCode(ticket.id))+'" placeholder="Enter your verification code" autocomplete="off"><label for="disputeNote">Reason if still unresolved (optional)</label><textarea id="disputeNote" maxlength="500" placeholder="Describe what remains unresolved."></textarea><div class="casebuttons"><button id="confirm">Confirm resolution</button><button id="reopen" class="danger">Still unresolved</button></div>':canDispute?'<div class="note">If the issue remains unresolved, dispute the previous resolution under the same tracking ID.</div><label for="verifyCode">Private verification code</label><input type="password" id="verifyCode" value="'+esc(savedCode(ticket.id))+'" autocomplete="off"><label for="disputeNote">Reason for dispute (optional)</label><textarea id="disputeNote" maxlength="500"></textarea><button id="reopen" class="danger">Dispute resolution</button>':"")}
+(canResolve?'<div class="section"><label for="resolution">Resolution note</label><textarea id="resolution" maxlength="500" placeholder="Record fictional repair or action taken."></textarea><button id="resolve" style="margin-top:10px">Send for citizen verification</button></div>':canVerify?'<div class="note">Review the officer update. Confirm closure only if the issue has been resolved.</div>'+(ticket.account_owned?'<input type="hidden" id="verifyCode" value="">':'<label for="verifyCode">Private verification code</label><input type="password" id="verifyCode" value="'+esc(savedCode(ticket.id))+'" placeholder="Enter your verification code" autocomplete="off">')+'<label for="disputeNote">Reason if still unresolved (optional)</label><textarea id="disputeNote" maxlength="500" placeholder="Describe what remains unresolved."></textarea><div class="casebuttons"><button id="confirm">Confirm resolution</button><button id="reopen" class="danger">Still unresolved</button></div>':canDispute?'<div class="note">If the issue remains unresolved, dispute the previous resolution under the same tracking ID.</div>'+(ticket.account_owned?'<input type="hidden" id="verifyCode" value="">':'<label for="verifyCode">Private verification code</label><input type="password" id="verifyCode" value="'+esc(savedCode(ticket.id))+'" autocomplete="off">')+'<label for="disputeNote">Reason for dispute (optional)</label><textarea id="disputeNote" maxlength="500"></textarea><button id="reopen" class="danger">Dispute resolution</button>':"")}
 function detailBindings(ticket,mode){if(!ticket)return;
  if($("policyFollowup"))$("policyFollowup").onsubmit=e=>{e.preventDefault();clickTask(async()=>{
    const answers={};let taluka=null;
@@ -1139,9 +1195,14 @@ if($("openAccountability"))$("openAccountability").onclick=()=>{accountabilityTi
    });
  }
  $("copyid").onclick=async()=>{try{await navigator.clipboard.writeText(ticket.id);notify("Tracking ID copied.")}catch{notify("Copy the full tracking ID shown above.",true)}};["resolve","confirm","reopen"].forEach(action=>{if($(action))$(action).onclick=()=>clickTask(async()=>{const data=await api("/api/tickets/"+encodeURIComponent(ticket.id)+"/decisions","POST",{action,note:action==="resolve"?$("resolution").value:action==="reopen"?$("disputeNote")?.value||"":"",verification_code:action==="resolve"?"":$("verifyCode").value.trim(),...(action==="reopen"?{resolution_anchor:ticket.resolution_anchor}:{})});if(mode==="officer"){officerTicket=data;await renderOfficer()}else{currentTicket=data;await renderTrack()}notify("Status updated: "+data.status)})})}
-async function renderTrack(){const tickets=await trackedCases();if(page!=="track")return;if(currentTicket){const latest=tickets.find(t=>t.id===currentTicket.id);if(latest)currentTicket=latest;}root.innerHTML=heading("Track grievances","Check the latest status, officer updates and citizen verification.")+
-'<div class="grid split"><div><div class="card"><h2>Find a grievance</h2><form id="lookup"><label for="trackingId">Tracking ID</label><div class="lineform"><input id="trackingId" required placeholder="JS-…" value="'+esc(currentTicket?.id||"")+'"><button>Search</button></div></form></div><div class="section card table-card"><div class="tabletitle"><h2>Saved on this browser</h2></div>'+caseTable(tickets,"citizen")+'</div></div><div class="card">'+detail(currentTicket,"citizen")+'</div></div>'+footer();
-$("lookup").onsubmit=e=>{e.preventDefault();clickTask(async()=>{const id=$("trackingId").value.trim();currentTicket=await api("/api/tickets/"+encodeURIComponent(id));remember(id);await renderTrack()})};connectCases();detailBindings(currentTicket,"citizen")}
+async function renderTrack(){const tickets=await trackedCases();if(page!=="track")return;if(currentTicket){if(citizenAccount){try{currentTicket=await api("/api/tickets/"+encodeURIComponent(currentTicket.id))}catch(error){currentTicket=null;notify(error.message,true)}}else{const latest=tickets.find(t=>t.id===currentTicket.id);if(latest)currentTicket=latest;}}if(page!=="track")return;root.innerHTML=heading("Track grievances","Check the latest status, officer updates and citizen verification.")+
+'<div class="grid split"><div><div class="card"><h2>Find a grievance</h2><form id="lookup"><label for="trackingId">Tracking ID</label><div class="lineform"><input id="trackingId" required placeholder="JS-…" value="'+esc(currentTicket?.id||"")+'"><button>Search</button></div></form></div>'+(citizenAccount?'<div class="section card"><h2>Link an older grievance</h2><p class="muted">Use its tracking ID and private code. After linking, only your account can track it.</p><form id="claimCase"><label for="claimId">Tracking ID</label><input id="claimId" required maxlength="128"><label for="claimCode">Private verification code</label><input id="claimCode" type="password" autocomplete="off" required maxlength="128"><button style="margin-top:10px">Link grievance</button></form></div>':'')+'<div class="section card table-card"><div class="tabletitle"><h2>'+(citizenAccount?"My grievances":"Saved on this browser")+'</h2></div>'+caseTable(tickets,"citizen")+'</div></div><div class="card">'+detail(currentTicket,"citizen")+'</div></div>'+footer();
+$("lookup").onsubmit=e=>{e.preventDefault();clickTask(async()=>{const id=$("trackingId").value.trim();currentTicket=await api("/api/tickets/"+encodeURIComponent(id));if(!citizenAccount)remember(id);await renderTrack()})};
+ if($("claimCase"))$("claimCase").onsubmit=e=>{e.preventDefault();return clickTask(async()=>{
+  const ticketId=$("claimId").value.trim(),code=$("claimCode");
+  try{await api("/api/citizen/claim","POST",{ticket_id:ticketId,verification_code:code.value});currentTicket=await api("/api/tickets/"+encodeURIComponent(ticketId));notify("Grievance linked to your account.");await renderTrack()}finally{code.value=""}
+ })};
+ connectCases();detailBindings(currentTicket,"citizen")}
 async function renderOfficer(){const [ov,duplicateAlerts,incidentData,slaData,actionData]=await Promise.all([api("/api/overview"),api("/api/duplicates/alerts"),api("/api/duplicates/groups"),api("/api/predictive/overview"),api("/api/actions/overview")]);overview=ov;if(page!=="officer")return;if(officerTicket){officerTicket=await api("/api/tickets/"+encodeURIComponent(officerTicket.id));if(page!=="officer")return;}const c=overview.counts;const active=c["Awaiting review"]+c["Reopened"];root.innerHTML=heading("Officer dashboard","Review fictional grievances stored in your local database.",'<div class="buttonrow"><button class="secondary small" id="goWorkflow">Workflow center →</button><button class="secondary small" id="refresh">Refresh</button><button class="small" id="seed">Load fictional demo cases</button></div>')+
 '<div class="grid four">'+kpi(overview.total,"Total grievances","All local records")+kpi(active,"Needs action","Awaiting review or reopened")+kpi(c["Awaiting confirmation"],"Citizen verification","Pending citizen decision")+kpi(c.Closed,"Closed","Confirmed by citizen")+'</div>'+
 '<div class="section grid split"><div class="card"><div class="headerrow"><h2>Case status distribution</h2><span class="tag green">Live local data</span></div><div class="distribution">'+statusKeys.map(s=>'<div><div class="distlabel"><span>'+esc(s)+'</span><b>'+c[s]+'</b></div><div class="progressline"><div class="progressfill" style="width:'+(overview.total?100*c[s]/overview.total:0)+'%;background:'+({"Awaiting review":"#6596a4","Awaiting confirmation":"#d8a44e","Closed":"#3b9377","Reopened":"#c46960"}[s])+'"></div></div></div>').join("")+'</div></div><div class="card"><h2>Accountable resolution</h2><p class="muted">Officer action does not immediately close a grievance. The citizen can confirm it or reopen it if the problem persists.</p><div class="note">'+overview.events+' persisted case events · recorded through the backend transaction.</div><button class="secondary" id="openAudit">View event audit →</button></div></div>'+
@@ -1291,7 +1352,7 @@ document.querySelectorAll("[data-page]").forEach(btn=>btn.onclick=()=>{if(!busy)
 $("roleButton").onclick=()=>clickTask(toggleRole);
 window.addEventListener("online",recoverConnectivity);
 window.addEventListener("offline",recoverConnectivity);
-window.addEventListener("storage",event=>{if(event.key===OUTBOX_STORAGE){if(currentPending()){refreshPendingPanel();retryPending()}else if(page==="chat"&&!pendingInFlight){resetChat();draftLoaded=false;restoreDraft();renderChat()}}});
+window.addEventListener("storage",event=>{if(citizenPages.has(page)&&event.key===storageKey(OUTBOX_STORAGE)){if(currentPending()){refreshPendingPanel();retryPending()}else if(page==="chat"&&!pendingInFlight){resetChat();draftLoaded=false;restoreDraft();renderChat()}}});
 if(navigator.serviceWorker)navigator.serviceWorker.register("/sw.js").catch(()=>{});
 recoverConnectivity();
 navigate("welcome");
