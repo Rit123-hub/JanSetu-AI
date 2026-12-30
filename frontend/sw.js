@@ -1,4 +1,4 @@
-const CACHE="jansetu-offline-shell-v8-accountability";
+const CACHE="jansetu-offline-shell-v9-role-portals";
 self.addEventListener("install",event=>{
     event.waitUntil((async()=>{
         const cache=await caches.open(CACHE);

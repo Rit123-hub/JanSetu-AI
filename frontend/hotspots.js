@@ -2,13 +2,7 @@
 (()=>{
 const PAGE="hotspots", colors={water:"#2577b5",road:"#a76520",drainage:"#6a5acd",streetlight:"#c9a400",garbage:"#4f8a3c",electricity:"#b24941"};
 labels[PAGE]="Recurring hotspots";adminPages.add(PAGE);
-const original=navigate;
-navigate=async next=>{
-  if(next!==PAGE)return original(next);
-  clearVoice();page=PAGE;$("crumb").textContent=labels[PAGE];
-  document.querySelectorAll("[data-page]").forEach(b=>b.classList.toggle("active",b.dataset.page===PAGE));
-  try{if(!await refreshRole()){renderLogin(PAGE);return}render(await api("/api/hotspots"))}catch(e){notify(e.message,true)}
-};
+renderHotspots=async()=>{const data=await api("/api/hotspots");if(page===PAGE)render(data)};
 function timeline(h){
   const cases=h.incidents.flatMap(i=>i.cases), t=d=>Date.parse(d), start=Math.min(...cases.map(c=>t(c.date))),
     span=Math.max(Math.max(...cases.map(c=>t(c.date)))-start,864e5*30), x=d=>20+560*(t(d)-start)/span;
@@ -52,8 +46,7 @@ function render(data){
   root.querySelectorAll("[data-review]").forEach(b=>b.onclick=()=>clickTask(async()=>{const h=data.hotspots[b.dataset.review];
     render(await api("/api/hotspots/review","POST",{key:h.key,signature:h.signature,decision:b.dataset.decision}));}));
 }
-document.querySelector('[data-page="hotspots"]').onclick=()=>navigate(PAGE);
-async function poll(){try{const r=await fetch("/api/hotspots");if(!r.ok)return badge(0);const d=await r.json();badge(d.pending);
+async function poll(){if(workspaceMode!=="officer"||!access.authenticated)return;try{const r=await fetch("/api/hotspots");if(!r.ok)return badge(0);const d=await r.json();if(workspaceMode!=="officer"||!access.authenticated)return;badge(d.pending);
   if(page===PAGE&&!root.querySelector("details[open]"))render(d)}catch{}}
 poll();setInterval(poll,60000);
 })();

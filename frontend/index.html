@@ -74,33 +74,62 @@
 @media(max-width:640px){.forecast-grid,.forecast-metrics{grid-template-columns:1fr}}
 .wf-steps{display:grid;gap:7px;margin:14px 0}.wf-step{display:flex;align-items:center;gap:10px;padding:10px;border:1px solid var(--line);background:white;border-radius:9px}.wf-step div{flex:1;min-width:0}.wf-step small{display:block;color:var(--muted);font-size:12px;margin-top:4px}.wf-number{display:grid;place-items:center;min-width:27px;height:27px;border-radius:50%;background:#e2f2ed;color:#086b64;font-weight:700}.wf-run{padding:15px;border:1px solid var(--line);border-radius:12px;margin-top:12px}.wf-run summary{cursor:pointer;margin-bottom:10px;overflow-wrap:anywhere}.wf-run .headerrow strong{overflow-wrap:anywhere}
 .pending-card{max-width:720px;margin:20px 0}.pending-card .value{margin:12px 0}.pending-card .casebody{white-space:pre-wrap;overflow-wrap:anywhere}.evidence-photos{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0}.evidence-photo{min-width:0;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#f5f8f6}.evidence-photo strong{display:block;padding:10px 12px}.evidence-photo img{display:block;width:100%;height:200px;object-fit:contain;background:#e6ece8}.evidence-flags{padding-left:20px;margin:8px 0}.evidence-flags li{margin:5px 0}.evidence-form{display:grid;gap:10px}.evidence-form details{padding:10px;border:1px solid var(--line);border-radius:9px}.evidence-form input[type=file]{width:100%}.evidence-form .buttonrow{flex-wrap:wrap}.evidence-checks{display:grid;grid-template-columns:1fr 1fr;gap:8px}.evidence-review{margin-top:14px;border-top:1px solid var(--line);padding-top:12px}@media(max-width:640px){.evidence-photos,.evidence-checks{grid-template-columns:1fr}.evidence-photo img{height:230px}}
-#taskAdd input[type=checkbox]{width:auto;margin-right:6px}</style></head>
-<body><div class="shell">
-<aside class="sidebar">
-<div class="brand"><div class="brandmark">JS</div><div><strong>JanSetu AI</strong><small>Grievance workspace</small></div></div><hr>
-<div class="navgroup"><div class="navlabel">Citizen services</div><button class="nav active" data-page="home"><span class="navicon">⌂</span>Overview</button><button class="nav" data-page="chat"><span class="navicon">◌</span>Report a problem</button><button class="nav" data-page="track"><span class="navicon">◎</span>Track grievances</button></div>
-<div class="navgroup"><div class="navlabel">Administration</div><button class="nav" data-page="officer"><span class="navicon">▤</span>Officer dashboard</button><button class="nav" data-page="tasks"><span class="navicon">⇄</span>Department tasks</button><button class="nav" data-page="policy"><span class="navicon">⚖</span>Policy rules</button><button class="nav" data-page="memory"><span class="navicon">▦</span>Case memory</button><button class="nav" data-page="duplicates"><span class="navicon">◫</span>Duplicate incidents</button><button class="nav" data-page="hotspots"><span class="navicon">◎</span>Recurring hotspots<span class="hotcount"></span></button><button class="nav" data-page="accountability"><span class="navicon">↑</span>Case accountability</button><button class="nav" data-page="predictive"><span class="navicon">↗</span>SLA intelligence</button><button class="nav" data-page="actions"><span class="navicon">▣</span>Action center</button><button class="nav" data-page="evidence"><span class="navicon">▧</span>Field evidence</button><button class="nav" data-page="followups"><span class="navicon">◷</span>Citizen follow-up</button><button class="nav" data-page="workflows"><span class="navicon">⤳</span>Workflow center</button><button class="nav" data-page="security"><span class="navicon">◇</span>Security center</button><button class="nav" data-page="audit"><span class="navicon">≋</span>Audit &amp; agents</button></div>
-<div class="sidebarfoot"><strong>Local demo workspace</strong><p>Fictional cases only. Officer access is password-protected. Fictional demo actions only.</p><a href="/docs" target="_blank" rel="noopener">Explore backend APIs ↗</a></div>
+#taskAdd input[type=checkbox]{width:auto;margin-right:6px}
+/* Role-specific workspace chrome; server authorization remains independent. */
+.shell.entry-shell{grid-template-columns:minmax(0,1fr)}
+.entry-shell .topbar{max-width:1440px;margin:0 auto;width:100%;padding:0 clamp(18px,5vw,72px);background:transparent;border-bottom:0;height:80px}
+.entry-brand{display:flex;align-items:center;gap:11px;font-size:20px;font-weight:800;letter-spacing:-.7px}
+.entry-brand .brandmark{width:42px;height:42px;letter-spacing:-1px;font-size:16px}
+.entry-shell .content{max-width:1120px;padding:32px 32px 48px}
+.role-intro{max-width:720px;margin:14px auto 34px;text-align:center}
+.role-intro h1{font-size:clamp(35px,5vw,56px);line-height:1.08;letter-spacing:-2px;margin-bottom:15px}
+.role-intro p{font-size:16px;color:var(--muted);margin:0 auto;max-width:580px}
+.role-grid{display:grid;grid-template-columns:1fr 1fr;gap:20px;align-items:stretch;max-width:880px;margin:0 auto}
+.portal-card{background:white;border:1px solid #d1dfd8;border-radius:20px;padding:29px;display:flex;flex-direction:column;min-width:0;gap:13px;box-shadow:0 8px 24px #17353b08}
+.portal-card.officer-entry{border-color:#b9cbce;background:#f9fbfb}
+.portal-symbol{width:58px;height:58px;background:#dcefe4;border-radius:16px;color:#087f74;display:flex;align-items:center;justify-content:center;font-size:30px;line-height:1;font-weight:700}
+.officer-entry .portal-symbol{background:#dce9eb;color:#23535e}
+.portal-card h2{font-size:25px;margin:0;letter-spacing:-.7px}
+.portal-card p{color:var(--muted);margin:0;font-size:14px}
+.portal-card ul{list-style:none;margin:5px 0 12px;padding:0;display:grid;gap:10px;font-size:14px}
+.portal-card li{display:flex;gap:9px;align-items:baseline}
+.portal-card li:before{content:"✓";font-weight:800;color:var(--teal);flex:none}
+.portal-card button{width:100%;margin-top:auto;text-align:center;padding:13px 15px}
+.officer-entry button{background:#173c47}.officer-entry button:hover:not(:disabled){background:#255361}
+.portal-disclaimer{text-align:center;color:var(--muted);margin:24px auto 0;max-width:720px;font-size:12px}
+.sidebar{overflow:auto;overscroll-behavior:contain}.sidebarfoot,#citizenNav,#officerNav{flex-shrink:0}
+.citizen-quick{max-width:none}
+@media(max-width:660px){.entry-shell .topbar{height:65px;padding:0 15px}.entry-shell .content{padding:15px}.role-grid{grid-template-columns:1fr;gap:13px}.role-intro{margin:12px auto 25px}.role-intro h1{letter-spacing:-1px}.portal-card{padding:21px}.entry-brand{font-size:18px}.entry-shell .avatar{display:none}.sidebar{overflow:visible}}
+</style></head>
+<body><div class="shell entry-shell" id="workspaceShell">
+<aside class="sidebar" id="workspaceSidebar" hidden>
+<div class="brand"><div class="brandmark">JS</div><div><strong>JanSetu AI</strong><small id="workspaceLabel">Grievance workspace</small></div></div><hr>
+<div class="navgroup" id="citizenNav" hidden><div class="navlabel">Citizen services</div><button class="nav active" data-page="home"><span class="navicon">⌂</span>Overview</button><button class="nav" data-page="chat"><span class="navicon">◌</span>Report a problem</button><button class="nav" data-page="track"><span class="navicon">◎</span>Track grievances</button></div>
+<div class="navgroup" id="officerNav" hidden><div class="navlabel">Administration</div><button class="nav" data-page="officer"><span class="navicon">▤</span>Officer dashboard</button><button class="nav" data-page="tasks"><span class="navicon">⇄</span>Department tasks</button><button class="nav" data-page="policy"><span class="navicon">⚖</span>Policy rules</button><button class="nav" data-page="memory"><span class="navicon">▦</span>Case memory</button><button class="nav" data-page="duplicates"><span class="navicon">◫</span>Duplicate incidents</button><button class="nav" data-page="hotspots"><span class="navicon">◎</span>Recurring hotspots<span class="hotcount"></span></button><button class="nav" data-page="accountability"><span class="navicon">↑</span>Case accountability</button><button class="nav" data-page="predictive"><span class="navicon">↗</span>SLA intelligence</button><button class="nav" data-page="actions"><span class="navicon">▣</span>Action center</button><button class="nav" data-page="evidence"><span class="navicon">▧</span>Field evidence</button><button class="nav" data-page="followups"><span class="navicon">◷</span>Citizen follow-up</button><button class="nav" data-page="workflows"><span class="navicon">⤳</span>Workflow center</button><button class="nav" data-page="security"><span class="navicon">◇</span>Security center</button><button class="nav" data-page="audit"><span class="navicon">≋</span>Audit &amp; agents</button></div>
+<div class="sidebarfoot"><strong>Local demo workspace</strong><p>Fictional cases only.</p><a id="officerDocs" href="/docs" target="_blank" rel="noopener" hidden>Explore backend APIs ↗</a></div>
 </aside><main class="main">
-<header class="topbar"><div class="crumb">Workspace / <b id="crumb">Overview</b></div><div class="topactions"><span class="status" id="health">Checking server</span><button id="roleButton" class="secondary small">Officer sign in</button><div class="avatar" title="Local demonstration">JS</div></div></header>
+<header class="topbar"><div class="entry-brand" id="entryBrand"><span class="brandmark">JS</span><span>JanSetu AI</span></div><div class="crumb" id="workspaceCrumb" hidden>Workspace / <b id="crumb">Overview</b></div><div class="topactions"><span class="status" id="health">Checking server</span><button id="roleButton" class="secondary small" hidden>Switch workspace</button><div class="avatar" title="Local demonstration">JS</div></div></header>
 <section class="content" id="main"></section>
 </main></div><div class="alert" id="toast" role="status" hidden></div>
 <script>
 "use strict";
 const root=document.getElementById("main");
 const statusKeys=["Awaiting review","Awaiting confirmation","Closed","Reopened"];
-let page="home", currentTicket=null, officerTicket=null, overview=null, filter="All", query="", busy=false;
+let page="welcome", currentTicket=null, officerTicket=null, overview=null, filter="All", query="", busy=false;
 const $=id=>document.getElementById(id);
 const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const shortId=id=>id.startsWith("JS-DEMO")?id:id.slice(0,11)+"…";
 const tag=s=>'<span class="tag '+({"Awaiting review":"blue","Awaiting confirmation":"amber","Closed":"green","Reopened":"red"}[s]||"")+'">'+esc(s)+'</span>';
 const fmt=stamp=>stamp?esc(stamp+" UTC"):"";
-const labels={home:"Overview",chat:"Report a problem",track:"Track grievances",officer:"Officer dashboard",tasks:"Department tasks",hotspots:"Recurring hotspots",accountability:"Case accountability",policy:"Policy rules",memory:"Case memory",duplicates:"Duplicate incidents",predictive:"SLA intelligence",actions:"Action center",evidence:"Field evidence",followups:"Citizen follow-up",workflows:"Workflow center",security:"Security center",audit:"Audit & agents"};
+const labels={welcome:"Choose workspace",home:"Overview",chat:"Report a problem",track:"Track grievances",officer:"Officer dashboard",tasks:"Department tasks",hotspots:"Recurring hotspots",accountability:"Case accountability",policy:"Policy rules",memory:"Case memory",duplicates:"Duplicate incidents",predictive:"SLA intelligence",actions:"Action center",evidence:"Field evidence",followups:"Citizen follow-up",workflows:"Workflow center",security:"Security center",audit:"Audit & agents"};
 function notify(message,error=false){const el=$("toast");el.textContent=message;el.classList.toggle("fail",error);el.hidden=false;clearTimeout(notify.timer);notify.timer=setTimeout(()=>el.hidden=true,3800)}
 class ConnectionError extends Error {}
 async function api(path,method="GET",body,extraHeaders={}){
+ // Snapshot the request role before any await; citizen requests never carry officer cookies.
+ const citizenRequest=citizenPages.has(page), anonymous=!path.startsWith("/api/auth/")&&(citizenRequest||page==="welcome");
+ if(citizenRequest&&!citizenSessionReady&&path!=="/health"&&!path.startsWith("/api/auth/"))await ensureCitizenSession();
  let response;
- try{response=await fetch(path,{method,headers:{...(body===undefined?{}:{"Content-Type":"application/json"}),...extraHeaders},body:body===undefined?undefined:JSON.stringify(body),...(extraHeaders["Idempotency-Key"]&&globalThis.AbortSignal?.timeout?{signal:globalThis.AbortSignal.timeout(60000)}:{})})}
+ try{response=await fetch(path,{method,credentials:anonymous?"omit":"same-origin",headers:{...(body===undefined?{}:{"Content-Type":"application/json"}),...extraHeaders},body:body===undefined?undefined:JSON.stringify(body),...(extraHeaders["Idempotency-Key"]&&globalThis.AbortSignal?.timeout?{signal:globalThis.AbortSignal.timeout(60000)}:{})})}
  catch{throw new ConnectionError("Cannot reach the backend. Check that Uvicorn is running and open /health on the same server.")}
  let val;
  try{val=await response.json()}
@@ -116,13 +145,75 @@ function footer(){return '<div class="metafooter">JanSetu AI · Local developmen
 function kpi(n,label,minor){return '<div class="card stat"><span class="text">'+esc(label)+'</span><span class="number">'+esc(n)+'</span><span class="minor">'+esc(minor)+'</span></div>'}
 function caseTable(tickets,mode){if(!tickets.length)return '<div class="empty">No grievances to display.</div>';return '<div class="tablewrap"><table><thead><tr><th>Tracking ID</th><th>Locality</th><th>Status</th><th></th></tr></thead><tbody>'+tickets.map(t=>'<tr class="'+(mode==="officer"&&officerTicket?.id===t.id?"selected-row":"")+'"><td class="id" title="'+esc(t.id)+'">'+esc(shortId(t.id))+'</td><td>'+esc(t.locality)+'</td><td>'+tag(t.status)+'</td><td><button class="linkbutton" data-case="'+esc(t.id)+'" data-mode="'+mode+'">Open →</button></td></tr>').join("")+'</tbody></table></div>'}
 function connectCases(){document.querySelectorAll("[data-case]").forEach(b=>b.onclick=()=>clickTask(async()=>{const data=await api("/api/tickets/"+encodeURIComponent(b.dataset.case));if(b.dataset.mode==="officer"){officerTicket=data;await renderOfficer()}else{currentTicket=data;remember(data.id);await navigate("track")}}))}
-async function navigate(next){clearVoice();page=next;document.querySelectorAll("[data-page]").forEach(b=>b.classList.toggle("active",b.dataset.page===next));$("crumb").textContent=labels[next];root.innerHTML='<div class="card empty">Loading workspace…</div>';try{if(adminPages.has(next)){const allowed=await refreshRole();if(page!==next)return;if(!allowed){renderLogin(next);return}}if(next==="home")await renderHome();if(next==="chat")await loadChat();if(next==="track")await renderTrack();if(next==="officer")await renderOfficer();if(next==="tasks")await renderTasks();if(next==="policy")await renderPolicy();if(next==="memory")await renderMemory();if(next==="duplicates")await renderDuplicates();if(next==="accountability")await renderAccountability();if(next==="predictive")await renderPredictive();if(next==="actions")await renderActions();if(next==="evidence")await renderEvidenceCenter();if(next==="followups")await renderFollowupCenter();if(next==="workflows")await renderWorkflows();if(next==="security")await renderSecurity();if(next==="audit")await renderAudit()}catch(e){root.innerHTML='<div class="card"><h2>Unable to load this view</h2><p>'+esc(e.message)+'</p><button id="retry">Try again</button></div>';$("retry").onclick=()=>navigate(next)}window.scrollTo({top:0,behavior:"instant"})}
+const citizenPages=new Set(["home","chat","track"]);
+let workspaceMode="welcome", navigationRevision=0, citizenSessionReady=false, citizenSessionCheck=null;
+function setWorkspaceChrome(mode){
+ workspaceMode=mode;
+ const citizen=mode==="citizen", officer=mode==="officer", entry=!citizen&&!officer;
+ const setHidden=(id,value)=>{const el=$(id);if(el)el.hidden=value};
+ setHidden("workspaceSidebar",entry);setHidden("citizenNav",!citizen);setHidden("officerNav",!officer);
+ setHidden("officerDocs",!officer);setHidden("entryBrand",!entry);setHidden("workspaceCrumb",entry);
+ setHidden("roleButton",mode==="welcome");
+ $("workspaceShell")?.classList.toggle("entry-shell",entry);
+ if($("workspaceLabel"))$("workspaceLabel").textContent=officer?"Officer workspace":"Citizen services";
+ updateRole();
+}
+function renderWelcome(){
+ root.innerHTML='<section class="role-intro"><h1>How can we help you?</h1><p>Choose citizen services to report and track a grievance, or sign in to the officer workspace.</p></section>'+
+ '<div class="role-grid"><article class="portal-card"><div class="portal-symbol" aria-hidden="true">◎</div><h2>Citizen</h2><p>Report a local problem and follow it until you verify the outcome.</p><ul><li>Register a grievance in your language</li><li>Track progress and reminders</li><li>Confirm or dispute resolution</li></ul><button id="chooseCitizen">'+(currentPending()?"Resume citizen submission":"Continue as Citizen")+' <span aria-hidden="true">→</span></button><p>No account required. Keep your verification code private.</p></article>'+
+ '<article class="portal-card officer-entry"><div class="portal-symbol" aria-hidden="true">▤</div><h2>Administrator / Officer</h2><p>Review AI-assisted decisions and coordinate accountable service delivery.</p><ul><li>Review grievances and policy decisions</li><li>Manage departmental tasks and evidence</li><li>Monitor deadlines and escalations</li></ul><button id="chooseOfficer">Officer sign in <span aria-hidden="true">→</span></button><p>Restricted to authorized officers.</p></article></div>'+
+ '<p class="portal-disclaimer">Fictional local demonstration. No real government department is contacted.</p>';
+ $("chooseCitizen").onclick=()=>clickTask(()=>navigate(currentPending()||readLocal(DRAFT_STORAGE)?"chat":"home"));
+ $("chooseOfficer").onclick=()=>clickTask(()=>navigate("officer"));
+}
+async function ensureCitizenSession(){
+ if(citizenSessionReady)return;
+ if(!citizenSessionCheck){
+  citizenSessionCheck=(async()=>{
+   if(navigator.onLine===false)throw new ConnectionError("Offline. Your citizen draft remains available.");
+   const status=await api("/api/auth/status");
+   if(status.authenticated)await api("/api/auth/logout","POST");
+   access={...status,authenticated:false,role:"citizen"};
+   citizenSessionReady=true;updateRole();
+  })().finally(()=>{citizenSessionCheck=null});
+ }
+ return citizenSessionCheck;
+}
+let renderHotspots;
+async function navigate(next,citizenTicketId=null){
+ if(!Object.hasOwn(labels,next))return;
+ const previous=page,revision=++navigationRevision;
+ clearVoice();clearTimeout(workflowRefreshTimer);page=next;
+ document.querySelectorAll("[data-page]").forEach(b=>b.classList.toggle("active",b.dataset.page===next));
+ if($("crumb"))$("crumb").textContent=labels[next];
+ root.innerHTML='<div class="card empty">Loading workspace…</div>';
+ try{
+  if(next==="welcome"){citizenSessionReady=false;setWorkspaceChrome("welcome");renderWelcome();window.scrollTo({top:0,behavior:"instant"});return;}
+  if(adminPages.has(next)){
+   citizenSessionReady=false;setWorkspaceChrome("login");
+   const allowed=await refreshRole();if(revision!==navigationRevision)return;
+   if(!allowed){renderLogin(next);return}
+   setWorkspaceChrome("officer");
+  }else if(citizenPages.has(next)){
+   setWorkspaceChrome("citizen");
+   if(!citizenPages.has(previous)||citizenTicketId){
+    const id=citizenTicketId||(next==="track"?currentTicket?.id:null);
+    citizenSessionReady=false;currentTicket=null;officerTicket=null;overview=null;
+    try{await ensureCitizenSession()}catch(e){if(!(e instanceof ConnectionError))throw e;}
+    if(revision!==navigationRevision)return;
+    if(id&&citizenSessionReady){const ticket=await api("/api/tickets/"+encodeURIComponent(id));if(revision!==navigationRevision)return;currentTicket=ticket;}
+   }
+  }
+  if(next==="home")await renderHome();if(next==="chat")await loadChat();if(next==="track")await renderTrack();if(next==="officer")await renderOfficer();if(next==="tasks")await renderTasks();if(next==="policy")await renderPolicy();if(next==="memory")await renderMemory();if(next==="duplicates")await renderDuplicates();if(next==="hotspots")await renderHotspots();if(next==="accountability")await renderAccountability();if(next==="predictive")await renderPredictive();if(next==="actions")await renderActions();if(next==="evidence")await renderEvidenceCenter();if(next==="followups")await renderFollowupCenter();if(next==="workflows")await renderWorkflows();if(next==="security")await renderSecurity();if(next==="audit")await renderAudit();
+ }catch(e){if(revision!==navigationRevision)return;root.innerHTML='<div class="card"><h2>Unable to load this view</h2><p>'+esc(e.message)+'</p><button id="retry">Try again</button></div>';$("retry").onclick=()=>navigate(next,citizenTicketId)}
+ if(revision===navigationRevision)window.scrollTo({top:0,behavior:"instant"});
+}
 async function trackedCases(){const results=await Promise.allSettled(saved().map(id=>api("/api/tickets/"+encodeURIComponent(id))));return results.filter(x=>x.status==="fulfilled").map(x=>x.value)}
 async function renderHome(){const tickets=await trackedCases();if(page!=="home")return;root.innerHTML=heading("Citizen services","Report community issues and stay informed about every update.")+
 '<div class="hero"><div><div class="eyebrow">Public service, made accessible</div><h2>Every grievance deserves a clear path to resolution.</h2><p>Describe a fictional local issue, review your complaint and track its progress until you confirm the outcome.</p><button id="start">'+(currentPending()?"Resume pending submission →":readLocal(DRAFT_STORAGE)?"Resume saved draft →":"Start a new grievance →")+'</button></div><div class="hero-art"><div class="hero-step"><div class="circle">1</div><div><strong>Describe your issue</strong><small>Guided conversational intake</small></div></div><div class="hero-step"><div class="circle">2</div><div><strong>Review &amp; submit</strong><small>Confirm the details before registration</small></div></div><div class="hero-step"><div class="circle">3</div><div><strong>Track &amp; verify</strong><small>Citizen-controlled resolution</small></div></div></div></div>'+
 '<div class="section"><div class="sectionhead"><h2>Your tracked grievances</h2><button class="linkbutton" id="trackall">View tracking →</button></div><div class="grid three">'+kpi(tickets.length,"Tracked on this browser","Saved tracking IDs")+kpi(tickets.filter(t=>t.status==="Awaiting review"||t.status==="Reopened").length,"Awaiting officer action","Review or reopened")+kpi(tickets.filter(t=>t.status==="Closed").length,"Confirmed closed","Citizen-verified")+'</div></div>'+
-'<div class="section"><div class="sectionhead"><h2>Quick access</h2></div><div class="grid three"><button class="actioncard" id="report"><span class="icon">＋</span><strong>New grievance</strong><span>Start a guided complaint conversation.</span></button><button class="actioncard" id="tracking"><span class="icon">◎</span><strong>Track an existing grievance</strong><span>Use your tracking ID and view the history.</span></button><button class="actioncard" id="officerview"><span class="icon">▤</span><strong>Officer workspace</strong><span>Review cases and manage resolution.</span></button></div></div><div class="section card table-card"><div class="tabletitle"><h2>Recent grievances</h2></div>'+caseTable(tickets.slice(0,5),"citizen")+'</div>'+footer();
-$("start").onclick=$("report").onclick=()=>navigate("chat");$("trackall").onclick=$("tracking").onclick=()=>navigate("track");$("officerview").onclick=()=>navigate("officer");connectCases()}
+'<div class="section"><div class="sectionhead"><h2>Quick access</h2></div><div class="role-grid citizen-quick"><button class="actioncard" id="report"><span class="icon">＋</span><strong>New grievance</strong><span>Start a guided complaint conversation.</span></button><button class="actioncard" id="tracking"><span class="icon">◎</span><strong>Track an existing grievance</strong><span>Use your tracking ID and view the history.</span></button></div></div><div class="section card table-card"><div class="tabletitle"><h2>Recent grievances</h2></div>'+caseTable(tickets.slice(0,5),"citizen")+'</div>'+footer();
+$("start").onclick=$("report").onclick=()=>navigate("chat");$("trackall").onclick=$("tracking").onclick=()=>navigate("track");connectCases()}
 const translations={
 en:{hello:"Hello! Describe the local issue you want to report. Please use fictional information.",location:"Thanks. Which locality or ward is affected?",draft:"Here is your draft. Review the details and confirm only when they are correct.",example:"A fictional water pipeline has been leaking for three days.",short:"Please provide a little more detail."},
 hi:{hello:"नमस्ते! आप किस स्थानीय समस्या की शिकायत करना चाहते हैं? केवल काल्पनिक जानकारी दें।",location:"धन्यवाद। प्रभावित क्षेत्र या वार्ड का नाम बताएं।",draft:"अपने शिकायत विवरण की जाँच करें और सही होने पर पुष्टि करें।",example:"काल्पनिक समस्या: तीन दिनों से पानी की पाइप लीक हो रही है।",short:"कृपया थोड़ा और विवरण दें।"},
@@ -851,25 +942,26 @@ function saveCode(id,code){
 }
 function savedCode(id){try{return citizenCodes.get(id)||localStorage.getItem("jansetu-verify-"+id)||""}catch{return citizenCodes.get(id)||""}}
 function updateRole(){
- const b=$("roleButton");if(b)b.textContent=access.authenticated?"Officer · Sign out":"Officer sign in";
+ const b=$("roleButton");if(b)b.textContent=workspaceMode==="officer"?"Officer · Sign out":"Switch workspace";
 }
 async function refreshRole(){access=await api("/api/auth/status");updateRole();return access.authenticated}
 function renderLogin(target){
- loginTarget=target||"officer";
+ loginTarget=target||"officer";setWorkspaceChrome("login");
  root.innerHTML=heading("Officer sign in","Authorized local-demo workspace")+
  '<div class="grid split"><div class="card"><h2>Officer access</h2><p class="muted">Sign in with the password configured in your server terminal.</p>'+
  (!access.configured?'<div class="note warn">Set JANSETU_OFFICER_PASSWORD to a private password of at least 12 characters, then restart the server.</div>':'')+
  '<form id="officerLogin"><label for="officerPassword">Password</label><input type="password" id="officerPassword" autocomplete="current-password" required maxlength="256"><button style="margin-top:12px">Sign in</button></form><p id="loginStatus" class="muted" role="status"></p></div>'+
  '<div class="card"><h2>Separate access</h2><p>Citizens can register and track fictional cases without an officer account. Citizen verification requires a separate code issued on submission.</p><button id="continueCitizen" class="secondary">Return to citizen services</button></div></div>'+footer();
- $("continueCitizen").onclick=()=>navigate("home");
+ $("continueCitizen").onclick=()=>clickTask(()=>navigate("home"));
  $("officerLogin").onsubmit=e=>{e.preventDefault();clickTask(async()=>{
   const pass=$("officerPassword");try{await api("/api/auth/login","POST",{password:pass.value});pass.value="";await refreshRole();await navigate(loginTarget)}catch(error){pass.value="";$("loginStatus").textContent=error.message}
  })};
 }
 async function toggleRole(){
- if(await refreshRole()){
-  await api("/api/auth/logout","POST");officerTicket=null;overview=null;await refreshRole();await navigate("home");
- }else await navigate("officer");
+ if(workspaceMode==="officer"){
+  await api("/api/auth/logout","POST");access.authenticated=false;officerTicket=null;overview=null;currentTicket=null;
+ }
+ citizenSessionReady=false;await navigate("welcome");
 }
 function workflowBadge(s){return '<span class="tag '+({completed:"green",complete:"green",queued:"blue",running:"blue",review:"amber",waiting:"amber",blocked:"red",error:"red",interrupted:"red"}[s]||"")+'">'+esc(s)+'</span>'}
 function durationMs(a,b){return a&&b?Math.max(0,Math.round((Number(b)-Number(a))/1e6))+" ms":"—"}
@@ -909,7 +1001,7 @@ async function renderWorkflows(){
  const c=d.counts,last=m.cycles[0],x=m.export;
  root.innerHTML=heading("Workflow center","Follow each six-agent run, monitor deadlines and inspect trace delivery.",'<button id="refreshRuns" class="secondary small">Refresh</button>')+
  '<div class="grid four">'+kpi((c.queued||0)+(c.running||0),"In progress","Persistent job queue")+kpi(c.completed||0,"Completed runs","Includes advisory-only runs")+kpi(c.review||0,"Review needed","Policy or evidence gates")+kpi((c.error||0)+(c.interrupted||0),"Interrupted / errors","Inspect agent records")+'</div>'+
- '<div class="section grid split"><div class="card"><div class="headerrow"><h2>Background SLA monitoring</h2><span class="tag '+(m.worker_enabled?"green":"amber")+'">'+(m.worker_enabled?"Enabled":"Disabled")+'</span></div><p class="muted">Checks unresolved eligible cases every '+esc(m.interval_seconds)+' seconds. No automatic escalation or closure.</p>'+
+ '<div class="section grid split"><div class="card"><div class="headerrow"><h2>Background SLA monitoring</h2><span class="tag '+(m.worker_enabled?"green":"amber")+'">'+(m.worker_enabled?"Enabled":"Disabled")+'</span></div><p class="muted">Checks unresolved eligible cases every '+esc(m.interval_seconds)+' seconds. Predictive alerts are advisory; case accountability handles validated missed deadlines. No automatic closure.</p>'+
  (last?'<div class="forecast-grid"><div><small>Monitored</small><strong>'+esc(last.monitored)+'</strong></div><div><small>Overdue</small><strong>'+esc(last.counts.overdue??"—")+'</strong></div><div><small>Due soon</small><strong>'+esc(last.counts.due_soon??"—")+'</strong></div><div><small>High risk</small><strong>'+esc(last.counts.high_risk??"—")+'</strong></div></div><small>Last cycle: '+esc(last.created)+' · '+esc(last.state)+'</small>':'<p class="muted">Waiting for first cycle.</p>')+
  '</div><div class="card"><div class="headerrow"><h2>Langfuse observability</h2><span class="tag '+(x.enabled?"green":"amber")+'">'+(x.enabled?"Export enabled":"Local audit only")+'</span></div><p class="muted">Opt-in OTLP trace export. Agent names, timing, outcomes and privacy-safe input/output summaries; no complaint text, location, credentials or ticket IDs.</p><div class="forecast-grid"><div><small>Sent</small><strong>'+esc(x.counts.sent||0)+'</strong></div><div><small>Failed</small><strong>'+esc(x.counts.failed||0)+'</strong></div></div><small>Unsent: '+esc(x.counts.not_sent||0)+' · Sending: '+esc(x.counts.sending||0)+'</small>'+(x.enabled?'<p><button id="retryExports" class="secondary small">Retry failed exports</button></p>':'')+'</div></div>'+
  '<div class="section card"><div class="headerrow"><h2>Workflow runs</h2><span class="tag">Latest 100</span></div>'+
@@ -1165,7 +1257,7 @@ async function renderAccountability(){
  document.querySelectorAll("[data-accountability-open]").forEach(b=>b.onclick=()=>clickTask(async()=>{accountabilityTicket=b.dataset.accountabilityOpen;await renderAccountability()}));
  document.querySelectorAll("[data-ack-notice]").forEach(b=>b.onclick=()=>clickTask(async()=>{await api("/api/accountability/notifications/"+b.dataset.ackNotice+"/ack","POST",{});await renderAccountability()}));
  if($("advanceEscalation"))$("advanceEscalation").onclick=()=>clickTask(async()=>{await api("/api/accountability/demo/"+encodeURIComponent(d.ticket_id)+"/advance","POST",{deadline_revision:d.deadline_revision});await renderAccountability()});
- if($("openDemoCitizen"))$("openDemoCitizen").onclick=()=>clickTask(async()=>{currentTicket=await api("/api/tickets/"+encodeURIComponent(d.ticket_id));remember(d.ticket_id);await navigate("track")});
+ if($("openDemoCitizen"))$("openDemoCitizen").onclick=()=>clickTask(async()=>{remember(d.ticket_id);await navigate("track",d.ticket_id)});
 }
 const stateTag={can_start:["green","Can start now"],in_progress:["blue","In progress"],waiting:["amber","Must wait"],escalated:["red","Escalated"],completed:["","Completed"]};
 let taskDepts=[];
@@ -1186,7 +1278,7 @@ async function renderTasks(data){
  (alerts.length?'<div class="section card" role="alert"><strong>Senior officer alerts</strong>'+alerts.map(a=>'<p><button class="linkbutton" data-open="'+esc(a.ticket)+'">'+esc(a.title+" — "+a.ticket)+'</button></p>').join("")+'</div>':'')+
  '<div class="section card"><h2>Complaints needing several departments</h2>'+(board.length?'<div class="tablewrap"><table><thead><tr><th>Complaint</th><th>Departments</th><th>Tasks left</th><th></th></tr></thead><tbody>'+board.map(g=>'<tr><td><strong>'+esc(shortId(g.id))+'</strong> '+esc(g.locality)+'<br><small>'+esc(g.complaint.slice(0,90))+'</small></td><td>'+esc(g.departments.join(", "))+'</td><td>'+g.remaining+(g.escalated?' <span class="tag red">Escalated</span>':'')+'</td><td><button class="linkbutton" data-open="'+esc(g.id)+'">Open</button></td></tr>').join("")+'</tbody></table></div>':'<p>No complaint currently needs more than one department.</p>')+'<p><button type="button" id="taskDemo">Create burst pipe demo</button></p></div>'+
  (data?'<p><strong>'+esc(data.ticket)+'</strong>: '+tag(data.ticket_status)+' '+data.remaining+' task(s) remaining</p>'+data.tasks.map(t=>taskCard(t,data.senior_officer)).join("")+
- 
+
  '<div class="section card"><h2>Add a task</h2><form id="taskAdd">'+field("title","Task")+field("department","Department")+field("owner","Owner")+field("deadline","Deadline","date")+
  (data.tasks.length?'<p>Must wait for: '+data.tasks.map(t=>'<label><input type="checkbox" name="depends_on" value="'+t.id+'"> '+esc(t.title)+'</label> ').join("")+'</p>':'')+'<label><input type="checkbox" name="optional"> Optional (does not block closure)</label> <button type="submit">Add task</button></form></div>':'');
  const open=id=>clickTask(async()=>{const d=await api("/api/tasks/tickets/"+encodeURIComponent(id));taskTicket=id;await renderTasks(d)});
@@ -1195,12 +1287,12 @@ async function renderTasks(data){
  if($("taskAdd"))$("taskAdd").onsubmit=e=>{e.preventDefault();const f=new FormData(e.target),body=Object.fromEntries(f);body.depends_on=f.getAll("depends_on");body.required=!f.has("optional");delete body.optional;clickTask(async()=>renderTasks(await api("/api/tasks/tickets/"+encodeURIComponent(taskTicket),"POST",body)))};
  document.querySelectorAll("form[data-op]").forEach(form=>form.onsubmit=e=>{e.preventDefault();const body=Object.fromEntries(new FormData(form));if(form.dataset.op==="update")body.action=e.submitter?.value||"progress";clickTask(async()=>renderTasks(await api("/api/tasks/"+form.dataset.id+"/"+form.dataset.op,"POST",body)))});
 }
-document.querySelectorAll("[data-page]").forEach(btn=>btn.onclick=()=>navigate(btn.dataset.page));
-$("roleButton").onclick=()=>clickTask(toggleRole);refreshRole().catch(()=>{});
+document.querySelectorAll("[data-page]").forEach(btn=>btn.onclick=()=>{if(!busy)navigate(btn.dataset.page)});
+$("roleButton").onclick=()=>clickTask(toggleRole);
 window.addEventListener("online",recoverConnectivity);
 window.addEventListener("offline",recoverConnectivity);
 window.addEventListener("storage",event=>{if(event.key===OUTBOX_STORAGE){if(currentPending()){refreshPendingPanel();retryPending()}else if(page==="chat"&&!pendingInFlight){resetChat();draftLoaded=false;restoreDraft();renderChat()}}});
 if(navigator.serviceWorker)navigator.serviceWorker.register("/sw.js").catch(()=>{});
 recoverConnectivity();
-navigate(currentPending()?"chat":"home");
+navigate("welcome");
 </script><script src="/hotspots.js"></script></body></html>
