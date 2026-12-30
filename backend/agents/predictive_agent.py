@@ -9,6 +9,7 @@ import hashlib
 import json
 import math
 import os
+import sqlite3
 from pathlib import Path
 import tempfile
 from backend.services import datasets
@@ -178,14 +179,23 @@ def predict(a,rule):
 
 def main():
     p=argparse.ArgumentParser(description="Train or inspect the local synthetic SLA prediction model")
-    p.add_argument("command",choices=["train","status"]);args=p.parse_args()
+    p.add_argument("command",choices=["train","status"])
+    p.add_argument("--database",type=Path,help="Use the active policy from an existing, initialized JanSetu SQLite database")
+    args=p.parse_args()
     try:
-        ds=datasets.load_datasets()
+        if args.database is not None:
+            if not args.database.is_file():
+                raise PredictionUnavailable("Database not found; start JanSetu with the intended database first.")
+            ds=datasets.load_datasets(path=args.database)
+        else:
+            ds=datasets.load_datasets()
         a=train(ds) if args.command=="train" else load(ds)
-        print(json.dumps({"ready":True,"model":a["model"],"trained_at":a["trained_at"],
+        print(json.dumps({"ready":True,"model":a["model"],"policy_version":ds.version,"trained_at":a["trained_at"],
                           "evaluation":a["evaluation"]},ensure_ascii=False,indent=2))
     except (datasets.DatasetError,PredictionUnavailable) as exc:
         p.exit(1,str(exc)+"\n")
+    except sqlite3.Error:
+        p.exit(1,"Could not read the initialized policy database; start JanSetu and verify the database path.\n")
 
 
 if __name__=="__main__":

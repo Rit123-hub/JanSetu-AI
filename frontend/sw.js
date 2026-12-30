@@ -1,4 +1,4 @@
-const CACHE="jansetu-offline-shell-v10-citizen-accounts";
+const CACHE="jansetu-offline-shell-v11-policy-switch";
 self.addEventListener("install",event=>{
     event.waitUntil((async()=>{
         const cache=await caches.open(CACHE);

@@ -1,7 +1,7 @@
 from fastapi import APIRouter, HTTPException, Request, Query
 from backend.schemas.policy import PolicyConsent, PolicyDecision
 from backend.services import datasets, policy, grievances, live_policy
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from typing import Literal
 from backend.agents.policy_agent import threshold
 from backend.agents.intake_agent import config
@@ -91,6 +91,24 @@ def update_status(request:Request):
 def activate(data:Activation,request:Request):
     try:
         return live_policy.activate(request.app.state.database,data.version,data.invalid)
+    except live_policy.UpdateError as exc:
+        raise HTTPException(422,str(exc)) from None
+
+class PolicySwitch(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    version: Literal["V1","V2","V3","V4"]
+    expected_version: Literal["V1","V2","V3","V4"]
+    expected_revision: int = Field(ge=0,strict=True)
+    confirm: StrictBool
+
+@router.post("/policy/switch")
+def switch_policy(data:PolicySwitch,request:Request):
+    from backend.core import security
+    security.require_officer(request)
+    try:
+        return live_policy.switch(request.app.state.database,data.version,data.expected_version,data.expected_revision,data.confirm)
+    except live_policy.SwitchConflict as exc:
+        raise HTTPException(409,str(exc)) from None
     except live_policy.UpdateError as exc:
         raise HTTPException(422,str(exc)) from None
 

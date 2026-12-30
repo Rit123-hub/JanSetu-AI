@@ -229,7 +229,7 @@ def _live(db):
         (SELECT group_id FROM incident_members m JOIN incident_groups g ON g.id=m.group_id
           WHERE m.ticket=t.id AND g.state='active') AS grp
         FROM tickets t WHERE NOT EXISTS
-        (SELECT 1 FROM policy_runs p WHERE p.ticket=t.id AND p.restricted=1)""").fetchall()
+        (SELECT 1 FROM protected_policy_tickets p WHERE p.ticket=t.id)""").fetchall()
     reports = []
     for r in rows:
         if not r["submitted"] or not (family := classify(r["complaint"])):

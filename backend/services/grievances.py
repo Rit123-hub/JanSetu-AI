@@ -82,7 +82,7 @@ def decide(path: Path, ticket_id: str, data: Decision):
         raise ResolutionNoteRequired("Enter a resolution note")
     with transaction(path, write=True) as db:
         current = _view(db, ticket_id)
-        if db.execute("SELECT 1 FROM policy_runs WHERE ticket=? AND restricted=1 LIMIT 1",(ticket_id,)).fetchone():
+        if db.execute("SELECT 1 FROM protected_policy_tickets WHERE ticket=? LIMIT 1",(ticket_id,)).fetchone():
             raise RestrictedCase("Restricted case requires authorized human review.")
         from backend.services import accountability
         anchor=None
@@ -132,6 +132,12 @@ def decide(path: Path, ticket_id: str, data: Decision):
             (ticket_id, actor, f"{target} — {note}" if note else target, at),
         )
         if data.action=="reopen":
+            from backend.services import live_policy,datasets
+            from backend.services.memory import _policy_snapshot
+            prior,_=_policy_snapshot(db,ticket_id)
+            if prior and prior.policy_version!=live_policy.active_version(db):
+                live_policy._recheck(db,{"id":ticket_id,"locality":current["locality"],"status":target},
+                                     datasets.load_datasets(db=db),"Reopened case reassessed under active policy")
             accountability.on_dispute(db,ticket_id,anchor,note)
         return _view(db, ticket_id)
 
