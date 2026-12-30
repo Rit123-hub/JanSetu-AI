@@ -271,12 +271,12 @@ const translations={
 en:{hello:"Hello! Describe the local issue you want to report. Please use fictional information.",location:"Thanks. Which locality or ward is affected?",draft:"Here is your draft. Review the details and confirm only when they are correct.",example:"A fictional water pipeline has been leaking for three days.",short:"Please provide a little more detail."},
 hi:{hello:"नमस्ते! आप किस स्थानीय समस्या की शिकायत करना चाहते हैं? केवल काल्पनिक जानकारी दें।",location:"धन्यवाद। प्रभावित क्षेत्र या वार्ड का नाम बताएं।",draft:"अपने शिकायत विवरण की जाँच करें और सही होने पर पुष्टि करें।",example:"काल्पनिक समस्या: तीन दिनों से पानी की पाइप लीक हो रही है।",short:"कृपया थोड़ा और विवरण दें।"},
 mr:{hello:"नमस्कार! कोणत्या स्थानिक समस्येची तक्रार करायची आहे? केवळ काल्पनिक माहिती द्या.",location:"धन्यवाद. प्रभावित परिसर किंवा वॉर्डचे नाव सांगा.",draft:"तक्रारीचा मसुदा तपासा आणि माहिती योग्य असल्यास पुष्टी करा.",example:"काल्पनिक समस्या: तीन दिवसांपासून पाण्याची पाइपलाइन गळत आहे.",short:"कृपया थोडी अधिक माहिती द्या."}};
-let language="en", intakeMode="local", intakeStatus={configured:false,model:"",successful_calls:0}, consent=false;
+let language="en", intakeMode="gemini", intakeStatus={configured:false,model:"",successful_calls:0}, consent=false;
 let chat;
 function resetChat(){chat={step:0,description:"",locality:"",draft:null,ready:false,unsent:"",taluka:"",messages:[{role:"bot",text:translations[language].hello}]}}
 resetChat();
 async function loadChat(){
- restoreDraft();
+ restoreDraft();intakeMode="gemini";
  if(currentPending()){renderPending(currentPending());retryPending();return}
  try{intakeStatus=await api("/api/intake/status")}catch{intakeStatus={configured:false,model:"",successful_calls:0}}
  if(page!=="chat")return;
@@ -445,7 +445,7 @@ function restoreDraft(){
  const value=readLocal(DRAFT_STORAGE),c=value?.chat;
  if(value?.version!==1||!c||!Array.isArray(c.messages))return false;
  language=Object.hasOwn(translations,value.language)?value.language:"en";
- intakeMode=value.mode==="gemini"?"gemini":"local";consent=false;
+ intakeMode=intakeStatus.configured?"gemini":"local";consent=false;
  chat={step:[0,1,2].includes(c.step)?c.step:0,description:draftText(c.description,2000),locality:draftText(c.locality,120),
   draft:cleanDraft(c.draft),ready:!!c.ready&&!!c.draft?.complaint&&!!c.draft?.locality,
   unsent:draftText(c.unsent,2000),directEdited:!!c.directEdited,taluka:policyTalukas.includes(c.taluka)?c.taluka:"",
@@ -564,10 +564,8 @@ function renderChat(){
  '<div class="grid split"><div class="card chatcard"><div class="chatheader"><div class="bot">JS</div><div><h3>JanSetu assistant</h3><small>'+esc(provider)+'</small></div><button id="reset" class="secondary small">New chat</button></div><div id="chatlog" class="chatlog">'+chat.messages.map(m=>'<div class="msg '+m.role+'"><div class="bubble">'+esc(privateChatText(m.text))+'</div></div>').join("")+'</div><form id="chatForm" class="chatcontrols"><button type="button" id="example" class="secondary small example" '+(chat.ready?"hidden":"")+'>Use fictional example</button><div class="lineform"><div class="message-wrap'+(cloud&&consent?' with-mic':'')+'"><textarea id="message" aria-label="Message" maxlength="2000" placeholder="Ask JanSetu AI or describe a local issue…" '+(!canSend?"disabled":"")+' required></textarea>'+voiceMarkup(cloud&&consent)+'</div><button id="sendChat" type="submit" '+(!canSend?"disabled":"")+'>Send →</button></div><small id="voiceStatus" class="muted" role="status"></small><small id="chatProgress" class="muted" role="status"></small></form></div>'+
  '<div class="card"><div class="headerrow"><h2>Grievance draft</h2><span class="tag '+(chat.ready?"green":"amber")+'">'+(chat.ready?"Ready for review":"Collecting details")+'</span></div>'+
  '<label for="language">Assistant language</label><select id="language"><option value="en">English</option><option value="hi">हिन्दी</option><option value="mr">मराठी</option></select>'+
- '<div style="margin-top:13px"><label for="intakeMode">Intake engine</label><select id="intakeMode"><option value="local">Local guidance — no API calls</option><option value="gemini" '+(!intakeStatus.configured?"disabled":"")+'>Gemini — conversational AI</option></select></div>'+
- (!intakeStatus.configured?'<p class="note">Gemini is not configured. Set GEMINI_API_KEY in the backend terminal and restart.</p>':
- cloud?'<label class="note" style="display:flex;gap:9px;align-items:flex-start;font-weight:500"><input type="checkbox" id="cloudConsent" style="width:auto;margin-top:4px" '+(consent?"checked":"")+'> <span>I agree to send fictional conversation text to Google Gemini. Do not enter real complaints or private identifiers.</span></label>':
- '<p class="note">Gemini is configured. Select the AI-assisted engine to use it, or stay offline.</p>')+
+ (!intakeStatus.configured?'<p class="note">Gemini is not available, so basic guided intake is being used.</p>':
+ cloud?'<label class="note" style="display:flex;gap:9px;align-items:flex-start;font-weight:500"><input type="checkbox" id="cloudConsent" style="width:auto;margin-top:4px" '+(consent?"checked":"")+'> <span>I agree to send fictional conversation text and voice recordings to Google Gemini. Do not enter real complaints or private identifiers.</span></label>':'')+
  (d&&(d.complaint||d.locality)?'<dl class="draft"><div class="value"><dt>Category hint (advisory)</dt><dd>'+esc(d.category_hint)+'</dd></div><div class="value"><dt>Review</dt><dd>'+esc(d.review)+'</dd></div>'+
  (cloud?'<div class="value"><dt>Reported duration</dt><dd>'+esc(d.duration||"Not provided")+'</dd></div>':'')+
  (chat.ready?'<div><label for="draftComplaint">Complaint — verify or edit</label><textarea id="draftComplaint" maxlength="2000">'+esc(d.complaint)+'</textarea></div><div><label for="draftLocality">Locality — verify or edit</label><input id="draftLocality" maxlength="120" value="'+esc(d.locality)+'"></div><div><label for="draftTaluka">Taluka (confirm for local policy)</label><select id="draftTaluka"><option value="">Not yet confirmed</option>'+policyTalukas.map(t=>'<option '+(String(d.locality).trim().toLowerCase()===t.toLowerCase()?'selected':'')+'>'+esc(t)+'</option>').join("")+'</select></div>':
@@ -577,7 +575,6 @@ function renderChat(){
  (chat.ready?'<p class="muted" style="font-size:12px">You can continue chatting to add details or correct this draft. Confirming stores the reviewed complaint and locality only. Include any relevant duration in the complaint.</p>'+(cloud&&consent?'<label class="note" style="display:flex;gap:9px;align-items:flex-start;font-weight:500"><input id="policyConsent" type="checkbox" style="width:auto;margin-top:4px"><span>Run Gemini category and policy assessment on my confirmed fictional grievance.</span></label>':'')+'<div class="buttonrow"><button id="confirmDraft">Confirm & submit</button><button id="editDraft" class="secondary">Start over</button></div><p id="submitStatus" class="muted" role="status"></p>':'<p class="muted">Missing: '+esc(missing.join(", ")||"required information")+'. Answer the assistant to continue.</p>'):
  '<p class="muted section">Tell the assistant about a fictional issue. A draft will appear here, and no ticket is created until you confirm.</p>'+safetyNotice(d?.security_notice))+'</div></div>'+footer();
  $("language").value=language;
- $("intakeMode").value=intakeMode;
  $("message").value=chat.unsent||"";
  $("message").oninput=()=>{chat.unsent=$("message").value;persistDraft()};
  if($("draftComplaint")){
@@ -587,11 +584,6 @@ function renderChat(){
   $("draftTaluka").onchange=()=>{chat.taluka=$("draftTaluka").value;persistDraft()};
  }
  $("language").onchange=e=>{language=e.target.value;persistDraft();renderChat()};
- $("intakeMode").onchange=e=>{
-  const next=e.target.value;
-  if(next==="local"){audioConsentChat=null;localFallback();persistDraft();renderChat();return}
-  intakeMode=next;consent=false;persistDraft();renderChat();
- };
  if($("cloudConsent"))$("cloudConsent").onchange=e=>{consent=e.target.checked;if(!consent)audioConsentChat=null;renderChat()};
  $("reset").onclick=discardDraft;
  const useLocality=cloud?missing.includes("locality")&&!missing.includes("complaint"):localMissing==="locality";
@@ -607,7 +599,7 @@ function renderChat(){
   const session=chat;
   clickTask(async()=>{
    const input=$("message"), send=$("sendChat"), progress=$("chatProgress");
-   const draftControls=["confirmDraft","draftComplaint","draftLocality","reset","editDraft","language","intakeMode","cloudConsent","policyConsent"].map(id=>$(id)).filter(Boolean);
+   const draftControls=["confirmDraft","draftComplaint","draftLocality","reset","editDraft","language","cloudConsent","policyConsent"].map(id=>$(id)).filter(Boolean);
    input.disabled=true;send.disabled=true;draftControls.forEach(el=>el.disabled=true);
    progress.textContent=cloud?"JanSetu AI is thinking…":"Preparing draft…";
    let errorText="";
