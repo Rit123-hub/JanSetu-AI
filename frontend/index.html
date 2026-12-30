@@ -127,116 +127,86 @@ const translations={
 en:{hello:"Hello! Describe the local issue you want to report. Please use fictional information.",location:"Thanks. Which locality or ward is affected?",draft:"Here is your draft. Review the details and confirm only when they are correct.",example:"A fictional water pipeline has been leaking for three days.",short:"Please provide a little more detail."},
 hi:{hello:"नमस्ते! आप किस स्थानीय समस्या की शिकायत करना चाहते हैं? केवल काल्पनिक जानकारी दें।",location:"धन्यवाद। प्रभावित क्षेत्र या वार्ड का नाम बताएं।",draft:"अपने शिकायत विवरण की जाँच करें और सही होने पर पुष्टि करें।",example:"काल्पनिक समस्या: तीन दिनों से पानी की पाइप लीक हो रही है।",short:"कृपया थोड़ा और विवरण दें।"},
 mr:{hello:"नमस्कार! कोणत्या स्थानिक समस्येची तक्रार करायची आहे? केवळ काल्पनिक माहिती द्या.",location:"धन्यवाद. प्रभावित परिसर किंवा वॉर्डचे नाव सांगा.",draft:"तक्रारीचा मसुदा तपासा आणि माहिती योग्य असल्यास पुष्टी करा.",example:"काल्पनिक समस्या: तीन दिवसांपासून पाण्याची पाइपलाइन गळत आहे.",short:"कृपया थोडी अधिक माहिती द्या."}};
-let language="en", intakeMode="local", intakeStatus={configured:false,model:"",successful_calls:0}, consent=false;
+let language="en", intakeMode="gemini", intakeStatus={configured:false,model:"",successful_calls:0}, consent=false;
 let chat;
 function resetChat(){chat={step:0,description:"",locality:"",draft:null,ready:false,unsent:"",taluka:"",messages:[{role:"bot",text:translations[language].hello}]}}
 resetChat();
 async function loadChat(){
- restoreDraft();
+ restoreDraft();intakeMode="gemini";
  if(currentPending()){renderPending(currentPending());retryPending();return}
  try{intakeStatus=await api("/api/intake/status")}catch{intakeStatus={configured:false,model:"",successful_calls:0}}
  if(page!=="chat")return;
  if(!intakeStatus.configured)localFallback();
  renderChat();
 }
-// Audio exists only in memory until explicitly transcribed or discarded.
+// One tap: listen, stop after a pause, transcribe. Audio stays in memory only.
 let voiceDispose=()=>{}, voiceBlocksChat=false;
 function clearVoice(){const dispose=voiceDispose;voiceDispose=()=>{};dispose();voiceBlocksChat=false}
 function voiceMarkup(enabled){
  if(!enabled)return "";
- return '<details class="voice-tools"><summary>🎙 Voice input</summary><p class="muted">Speak a fictional complaint in English, Hindi or Marathi. Maximum 30 seconds per clip.</p><label style="display:flex;gap:8px;align-items:flex-start;font-weight:500"><input id="voiceConsent" type="checkbox" style="width:auto;margin-top:4px"><span>I agree to send this audio recording to Google Gemini for transcription. Do not record personal identifiers or real complaints.</span></label><div class="voice-actions"><button id="voiceStart" type="button" class="secondary" disabled>Record</button><button id="voiceStop" type="button" class="secondary" disabled>Stop</button><button id="voiceTranscribe" type="button" disabled>Transcribe</button><button id="voiceDiscard" type="button" class="secondary" disabled>Discard</button></div><audio id="voicePreview" controls hidden></audio><div id="voiceReview" hidden><label for="voiceTranscript">Review transcript</label><textarea id="voiceTranscript" maxlength="2000" aria-label="Review voice transcript"></textarea><button id="voiceInsert" type="button" class="secondary small">Use transcript</button></div><p class="muted" id="voiceStatus" role="status">Enable audio consent to record.</p></details>';
+ return '<div style="display:flex;gap:10px;align-items:center;margin-bottom:10px"><button type="button" id="voiceMic" class="secondary" title="Voice input" aria-label="Voice input">🎙 Speak</button><small id="voiceStatus" class="muted" role="status"></small></div>';
 }
 function mountVoice(){
- const consentBox=$("voiceConsent");if(!consentBox)return;
- const start=$("voiceStart"),stop=$("voiceStop"),transcribe=$("voiceTranscribe"),discard=$("voiceDiscard"),preview=$("voicePreview"),status=$("voiceStatus"),review=$("voiceReview"),transcript=$("voiceTranscript"),insert=$("voiceInsert");
+ const button=$("voiceMic");if(!button)return;
+ const status=$("voiceStatus");
  const supported=!!(navigator.mediaDevices?.getUserMedia&&window.MediaRecorder);
  const format=supported?["audio/webm;codecs=opus","audio/webm","audio/ogg;codecs=opus","audio/ogg"].find(t=>MediaRecorder.isTypeSupported(t)):null;
- let alive=true,stream=null,recorder=null,blob=null,url=null,chunks=[],timer=null,ticker=null,recording=false,requesting=false,processing=false,started=0,hasTranscript=false;
- function update(){
-   voiceBlocksChat=requesting||recording||processing||!!blob||hasTranscript;
-   start.disabled=!format||!consentBox.checked||requesting||recording||processing||!!blob||hasTranscript;
-   stop.disabled=!recording||processing;
-   transcribe.disabled=!blob||!consentBox.checked||requesting||recording||processing;
-   discard.disabled=processing||(!blob&&!recording&&!hasTranscript&&!requesting);
-   consentBox.disabled=processing;
-   insert.disabled=!hasTranscript||processing;
+ let alive=true,stream=null,recorder=null,chunks=[],timer=null,meter=null,audio=null;
+ function release(){clearTimeout(timer);clearInterval(meter);if(audio){audio.close();audio=null}if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}}
+ function idle(message){voiceBlocksChat=false;if(!alive)return;button.disabled=!format;button.textContent="🎙 Speak";status.textContent=message}
+ function stop(){if(recorder?.state==="recording")recorder.stop()}
+ // Stops by itself after a short pause that follows speech.
+ function listenForPause(){
+  const Context=window.AudioContext||window.webkitAudioContext;if(!Context)return;
+  audio=new Context();audio.resume();
+  const node=audio.createAnalyser();audio.createMediaStreamSource(stream).connect(node);
+  const data=new Uint8Array(node.fftSize);let spoke=false,quietSince=0;
+  meter=setInterval(()=>{
+   node.getByteTimeDomainData(data);
+   const level=Math.sqrt(data.reduce((sum,v)=>sum+(v-128)**2,0)/data.length);
+   if(level>6){spoke=true;quietSince=0}
+   else if(spoke){quietSince=quietSince||Date.now();if(Date.now()-quietSince>2000)stop()}
+  },100);
  }
- function endTracks(){if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}}
- function clearTimers(){clearTimeout(timer);clearInterval(ticker);timer=null;ticker=null}
- function releaseClip(){if(url){URL.revokeObjectURL(url);url=null}blob=null;preview.pause();preview.removeAttribute("src");preview.hidden=true}
- function discardClip(){
-   clearTimers();
-   if(recorder&&recorder.state!=="inactive"){recorder.onstop=null;recorder.ondataavailable=null;recorder.stop()}
-   endTracks();recorder=null;recording=false;chunks=[];releaseClip();hasTranscript=false;review.hidden=true;transcript.value="";
-   status.textContent="Recording discarded.";update();
- }
- voiceDispose=()=>{
-   alive=false;clearTimers();
-   if(recorder&&recorder.state!=="inactive"){recorder.onstop=null;recorder.ondataavailable=null;recorder.stop()}
-   endTracks();releaseClip();chunks=[];voiceBlocksChat=false;
- };
- if(!format){status.textContent="Microphone recording is unavailable in this browser. Use Chrome or Edge on localhost, or type your message.";update();return}
- consentBox.onchange=()=>{if(!consentBox.checked){discardClip();status.textContent="Audio consent disabled."}else status.textContent="Ready to record.";update()};
- discard.onclick=()=>discardClip();
- // A generation counter prevents a late mic-permission result from activating
- // a recording after the user cancels or revokes consent.
- let permissionGeneration=0;
- const previousDiscard=discard.onclick;
- discard.onclick=()=>{permissionGeneration++;previousDiscard()};
- const oldConsent=consentBox.onchange;
- consentBox.onchange=()=>{if(!consentBox.checked)permissionGeneration++;oldConsent()};
- start.onclick=async()=>{
-   if(busy||!consentBox.checked||!alive||requesting)return;
-   const generation=++permissionGeneration;requesting=true;update();status.textContent="Waiting for microphone permission…";
+ function transcribe(clip){
+  clickTask(async()=>{
    try{
-     const captured=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true}});
-     if(!alive||generation!==permissionGeneration||!consentBox.checked){captured.getTracks().forEach(t=>t.stop());return}
-     stream=captured;chunks=[];recorder=new MediaRecorder(stream,{mimeType:format,audioBitsPerSecond:48000});
-     recorder.ondataavailable=e=>{if(alive&&e.data.size)chunks.push(e.data)};
-     recorder.onerror=()=>{if(alive){discardClip();status.textContent="Recording failed. Try again or type your message."}};
-     recorder.onstop=()=>{
-       clearTimers();endTracks();recording=false;
-       if(!alive)return;
-       const type=(recorder.mimeType||format).split(";")[0];
-       const capturedBlob=new Blob(chunks,{type});chunks=[];recorder=null;
-       if(!capturedBlob.size||capturedBlob.size>2*1024*1024){status.textContent="Recording is empty or too large. Try another short clip.";update();return}
-       blob=capturedBlob;url=URL.createObjectURL(blob);preview.src=url;preview.hidden=false;status.textContent="Preview your audio, then choose Transcribe or Discard.";update();
-     };
-     recorder.start();recording=true;started=Date.now();status.textContent="Recording… 0 / 30 seconds";
-     ticker=setInterval(()=>{if(recording)status.textContent="Recording… "+Math.min(30,Math.floor((Date.now()-started)/1000))+" / 30 seconds"},250);
-     timer=setTimeout(()=>{if(recorder?.state==="recording")stopRecording()},30000);
-   }catch(error){endTracks();if(alive){status.textContent="Microphone unavailable or permission denied. Allow access in browser settings, or type your message."}}
-   finally{if(alive){requesting=false;update()}}
+    const audio_base64=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(",",2)[1]);reader.onerror=()=>reject(new Error("Could not read the recording."));reader.readAsDataURL(clip)});
+    if(!alive||!consent)return;
+    const result=await api("/api/intake/transcribe","POST",{language,consent:true,mime_type:clip.type,audio_base64});
+    if(!alive)return;
+    if(!result.has_speech||!result.transcript){idle("I did not hear any speech. Try again.");return}
+    const composer=$("message"),combined=[composer.value.trim(),result.transcript.trim()].filter(Boolean).join(" ");
+    composer.value=combined.slice(0,2000);chat.unsent=composer.value;persistDraft();
+    idle(combined.length>2000?"Added, but shortened to 2000 characters.":"Added. Check the text, then press Send.");composer.focus();
+   }catch(error){idle(error.message);throw error}
+  });
+ }
+ voiceDispose=()=>{alive=false;if(recorder&&recorder.state!=="inactive"){recorder.onstop=null;recorder.stop()}release();chunks=[];voiceBlocksChat=false};
+ button.onclick=async()=>{
+  if(recorder?.state==="recording"){stop();return}
+  if(!consent){status.textContent="Tick the consent box first.";return}
+  if(busy||!alive)return;
+  voiceBlocksChat=true;button.disabled=true;status.textContent="Allow microphone access…";
+  try{
+   const captured=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true}});
+   if(!alive){captured.getTracks().forEach(t=>t.stop());return}
+   stream=captured;chunks=[];recorder=new MediaRecorder(stream,{mimeType:format,audioBitsPerSecond:48000});
+   recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
+   recorder.onerror=()=>{recorder.onstop=null;release();recorder=null;idle("Recording failed. Try again.")};
+   recorder.onstop=()=>{
+    release();
+    const clip=new Blob(chunks,{type:(recorder.mimeType||format).split(";")[0]});chunks=[];recorder=null;
+    if(!alive)return;
+    if(!clip.size||clip.size>2*1024*1024){idle("Recording is empty or too large. Try again.");return}
+    button.disabled=true;button.textContent="🎙 Speak";status.textContent="Transcribing…";transcribe(clip);
+   };
+   recorder.start();button.disabled=false;button.textContent="⏹ Stop";status.textContent="Listening…";
+   timer=setTimeout(stop,30000);
+   try{listenForPause()}catch{}
+  }catch(error){release();idle("Microphone unavailable. Allow access in browser settings.")}
  };
- function stopRecording(){clearTimers();if(recorder?.state==="recording"){recorder.stop();status.textContent="Preparing recording…"}}
- stop.onclick=stopRecording;
- function encodeAudio(clip){return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(",",2)[1]);reader.onerror=()=>reject(new Error("Could not read the recording."));reader.readAsDataURL(clip)})}
- transcribe.onclick=()=>{
-   if(!blob||!consentBox.checked||processing||busy)return;
-   const clip=blob;
-   clickTask(async()=>{
-     processing=true;update();status.textContent="Transcribing with Gemini…";
-     try{
-       const audio_base64=await encodeAudio(clip);
-       if(!alive||!consentBox.checked)return;
-       const result=await api("/api/intake/transcribe","POST",{language,consent:true,mime_type:clip.type,audio_base64});
-       if(!alive)return;
-       releaseClip();
-       if(!result.has_speech||!result.transcript){status.textContent="No clear speech detected. Try recording again.";return}
-       transcript.value=result.transcript;hasTranscript=true;review.hidden=false;
-       status.textContent="Review and correct the transcript before using it. Nothing has been sent to the chat.";
-     }catch(error){if(alive)status.textContent=error.message;throw error}
-     finally{if(alive){processing=false;update()}}
-   })
- };
- insert.onclick=()=>{
-   const value=transcript.value.trim(),composer=$("message");
-   if(!value){status.textContent="Enter or correct the transcript, or discard it.";return}
-   const combined=[composer.value.trim(),value].filter(Boolean).join(" ");
-   if(combined.length>2000){status.textContent="Combined text exceeds 2000 characters. Shorten the transcript or message.";return}
-   composer.value=combined;chat.unsent=combined;persistDraft();hasTranscript=false;review.hidden=true;transcript.value="";status.textContent="Transcript inserted. Review the message, then press Send.";update();composer.focus();
- };
- update();
+ idle(format?"":"Voice input needs Chrome or Edge on localhost.");
 }
 window.addEventListener("pagehide",clearVoice);
 const policyTalukas=['Ardhapur','Bhokar','Biloli','Degloor','Dharmabad','Hadgaon','Himayatnagar','Kandhar','Kinwat','Loha','Mahur','Mudkhed','Mukhed','Naigaon','Nanded','Umri'];
@@ -288,7 +258,7 @@ function restoreDraft(){
  const value=readLocal(DRAFT_STORAGE),c=value?.chat;
  if(value?.version!==1||!c||!Array.isArray(c.messages))return false;
  language=Object.hasOwn(translations,value.language)?value.language:"en";
- intakeMode=value.mode==="gemini"?"gemini":"local";consent=false;
+ intakeMode="gemini";consent=false;
  chat={step:[0,1,2].includes(c.step)?c.step:0,description:draftText(c.description,2000),locality:draftText(c.locality,120),
   draft:cleanDraft(c.draft),ready:!!c.ready&&!!c.draft?.complaint&&!!c.draft?.locality,
   unsent:draftText(c.unsent,2000),directEdited:!!c.directEdited,taluka:policyTalukas.includes(c.taluka)?c.taluka:"",
@@ -404,13 +374,11 @@ function renderChat(){
  const localMissing=chat.step===1?"locality":"complaint";
  root.innerHTML=heading("Report a problem","Agent 01 · Conversational intake with citizen confirmation.")+
  '<div class="note"><strong id="draftSaved">'+esc(draftWarning||(readLocal(DRAFT_STORAGE)?"Draft saved on this browser.":"Drafts are saved automatically on this browser."))+'</strong><p class="muted">Fictional details only. Resume here after closing or refreshing the page. '+(navigator.onLine===false?"Offline: confirmed reports wait on this device until connection returns.":"If the connection drops, confirmed reports retry with the original submission key.")+'</p></div>'+
- '<div class="grid split"><div class="card chatcard"><div class="chatheader"><div class="bot">JS</div><div><h3>JanSetu assistant</h3><small>'+esc(provider)+'</small></div><button id="reset" class="secondary small">New chat</button></div><div id="chatlog" class="chatlog">'+chat.messages.map(m=>'<div class="msg '+m.role+'"><div class="bubble">'+esc(privateChatText(m.text))+'</div></div>').join("")+'</div><form id="chatForm" class="chatcontrols"><button type="button" id="example" class="secondary small example" '+(chat.ready?"hidden":"")+'>Use fictional example</button>'+voiceMarkup(cloud&&consent)+'<div class="lineform"><textarea id="message" aria-label="Message" maxlength="2000" placeholder="Ask JanSetu AI or describe a local issue…" '+(!canSend?"disabled":"")+' required></textarea><button id="sendChat" type="submit" '+(!canSend?"disabled":"")+'>Send →</button></div><small id="chatProgress" class="muted" role="status"></small></form></div>'+
+ '<div class="grid split"><div class="card chatcard"><div class="chatheader"><div class="bot">JS</div><div><h3>JanSetu assistant</h3><small>'+esc(provider)+'</small></div><button id="reset" class="secondary small">New chat</button></div><div id="chatlog" class="chatlog">'+chat.messages.map(m=>'<div class="msg '+m.role+'"><div class="bubble">'+esc(privateChatText(m.text))+'</div></div>').join("")+'</div><form id="chatForm" class="chatcontrols"><button type="button" id="example" class="secondary small example" '+(chat.ready?"hidden":"")+'>Use fictional example</button>'+voiceMarkup(cloud)+'<div class="lineform"><textarea id="message" aria-label="Message" maxlength="2000" placeholder="Ask JanSetu AI or describe a local issue…" '+(!canSend?"disabled":"")+' required></textarea><button id="sendChat" type="submit" '+(!canSend?"disabled":"")+'>Send →</button></div><small id="chatProgress" class="muted" role="status"></small></form></div>'+
  '<div class="card"><div class="headerrow"><h2>Grievance draft</h2><span class="tag '+(chat.ready?"green":"amber")+'">'+(chat.ready?"Ready for review":"Collecting details")+'</span></div>'+
  '<label for="language">Assistant language</label><select id="language"><option value="en">English</option><option value="hi">हिन्दी</option><option value="mr">मराठी</option></select>'+
- '<div style="margin-top:13px"><label for="intakeMode">Intake engine</label><select id="intakeMode"><option value="local">Local guidance — no API calls</option><option value="gemini" '+(!intakeStatus.configured?"disabled":"")+'>Gemini — conversational AI</option></select></div>'+
- (!intakeStatus.configured?'<p class="note">Gemini is not configured. Set GEMINI_API_KEY in the backend terminal and restart.</p>':
- cloud?'<label class="note" style="display:flex;gap:9px;align-items:flex-start;font-weight:500"><input type="checkbox" id="cloudConsent" style="width:auto;margin-top:4px" '+(consent?"checked":"")+'> <span>I agree to send fictional conversation text to Google Gemini. Do not enter real complaints or private identifiers.</span></label>':
- '<p class="note">Gemini is configured. Select the AI-assisted engine to use it, or stay offline.</p>')+
+ (!intakeStatus.configured?'<p class="note">Gemini is not available, so basic guided intake is being used.</p>':
+ cloud?'<label class="note" style="display:flex;gap:9px;align-items:flex-start;font-weight:500"><input type="checkbox" id="cloudConsent" style="width:auto;margin-top:4px" '+(consent?"checked":"")+'> <span>I agree to send fictional conversation text and voice recordings to Google Gemini. Do not enter real complaints or private identifiers.</span></label>':'')+
  (d&&(d.complaint||d.locality)?'<dl class="draft"><div class="value"><dt>Category hint (advisory)</dt><dd>'+esc(d.category_hint)+'</dd></div><div class="value"><dt>Review</dt><dd>'+esc(d.review)+'</dd></div>'+
  (cloud?'<div class="value"><dt>Reported duration</dt><dd>'+esc(d.duration||"Not provided")+'</dd></div>':'')+
  (chat.ready?'<div><label for="draftComplaint">Complaint — verify or edit</label><textarea id="draftComplaint" maxlength="2000">'+esc(d.complaint)+'</textarea></div><div><label for="draftLocality">Locality — verify or edit</label><input id="draftLocality" maxlength="120" value="'+esc(d.locality)+'"></div><div><label for="draftTaluka">Taluka (confirm for local policy)</label><select id="draftTaluka"><option value="">Not yet confirmed</option>'+policyTalukas.map(t=>'<option '+(String(d.locality).trim().toLowerCase()===t.toLowerCase()?'selected':'')+'>'+esc(t)+'</option>').join("")+'</select></div>':
@@ -420,7 +388,6 @@ function renderChat(){
  (chat.ready?'<p class="muted" style="font-size:12px">You can continue chatting to add details or correct this draft. Confirming stores the reviewed complaint and locality only. Include any relevant duration in the complaint.</p>'+(cloud&&consent?'<label class="note" style="display:flex;gap:9px;align-items:flex-start;font-weight:500"><input id="policyConsent" type="checkbox" style="width:auto;margin-top:4px"><span>Run Gemini category and policy assessment on my confirmed fictional grievance.</span></label>':'')+'<div class="buttonrow"><button id="confirmDraft">Confirm & submit</button><button id="editDraft" class="secondary">Start over</button></div><p id="submitStatus" class="muted" role="status"></p>':'<p class="muted">Missing: '+esc(missing.join(", ")||"required information")+'. Answer the assistant to continue.</p>'):
  '<p class="muted section">Tell the assistant about a fictional issue. A draft will appear here, and no ticket is created until you confirm.</p>'+safetyNotice(d?.security_notice))+'</div></div>'+footer();
  $("language").value=language;
- $("intakeMode").value=intakeMode;
  $("message").value=chat.unsent||"";
  $("message").oninput=()=>{chat.unsent=$("message").value;persistDraft()};
  if($("draftComplaint")){
@@ -430,11 +397,6 @@ function renderChat(){
   $("draftTaluka").onchange=()=>{chat.taluka=$("draftTaluka").value;persistDraft()};
  }
  $("language").onchange=e=>{language=e.target.value;persistDraft();renderChat()};
- $("intakeMode").onchange=e=>{
-  const next=e.target.value;
-  if(next==="local"){localFallback();persistDraft();renderChat();return}
-  intakeMode=next;consent=false;persistDraft();renderChat();
- };
  if($("cloudConsent"))$("cloudConsent").onchange=e=>{consent=e.target.checked;renderChat()};
  $("reset").onclick=discardDraft;
  const useLocality=cloud?missing.includes("locality")&&!missing.includes("complaint"):localMissing==="locality";
@@ -442,7 +404,7 @@ function renderChat(){
  $("chatForm").onsubmit=e=>{
   e.preventDefault();const msg=$("message").value.trim();
   if(!canSend||!msg||busy)return;
-  if(voiceBlocksChat){notify("Finish, insert or discard the voice recording first.",true);return;}
+  if(voiceBlocksChat){notify("Wait for the voice input to finish.",true);return;}
   if(cloud&&chat.ready){
     const edited=!!chat.directEdited;
     if(edited&&!window.confirm("Continuing the chat regenerates the draft from the conversation and may replace your direct edits. Include corrections in your message, or cancel to keep editing. Continue?"))return;
@@ -450,7 +412,7 @@ function renderChat(){
   const session=chat;
   clickTask(async()=>{
    const input=$("message"), send=$("sendChat"), progress=$("chatProgress");
-   const draftControls=["confirmDraft","draftComplaint","draftLocality","reset","editDraft","language","intakeMode","cloudConsent","policyConsent"].map(id=>$(id)).filter(Boolean);
+   const draftControls=["confirmDraft","draftComplaint","draftLocality","reset","editDraft","language","cloudConsent","policyConsent"].map(id=>$(id)).filter(Boolean);
    input.disabled=true;send.disabled=true;draftControls.forEach(el=>el.disabled=true);
    progress.textContent=cloud?"JanSetu AI is thinking…":"Preparing draft…";
    let errorText="";
@@ -479,7 +441,7 @@ function renderChat(){
  };
  if($("confirmDraft"))$("confirmDraft").onclick=()=>{
     if(!chat.ready||busy||currentPending())return;
-    if(voiceBlocksChat){notify("Finish or discard the voice recording first.",true);return;}
+    if(voiceBlocksChat){notify("Wait for the voice input to finish.",true);return;}
     const locality=$("draftLocality").value.trim(),complaint=$("draftComplaint").value.trim(),policy_consent=$("policyConsent")?.checked===true,taluka=$("draftTaluka")?.value||null;
     if(locality.length<2||complaint.length<5){notify("Review and complete the complaint and locality.",true);return}
     try{
