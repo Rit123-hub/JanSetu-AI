@@ -48,6 +48,19 @@ def create_app(database:Path|None=None,*,enforce_auth=True,monitor_enabled=None)
     @asynccontextmanager
     async def lifespan(app):
         initialize(db)
+        # The ordinary local server prepares all policy model caches before serving
+        # requests. Explicit test/embedded DBs opt in via the preparation CLI.
+        if database is None:
+            try:
+                from backend.agents import predictive_agent
+                result=await asyncio.to_thread(predictive_agent.prepare_all,db)
+                for model in result["models"]:
+                    if model["ready"]:
+                        LOG.info("SLA model %s ready (%s)",model["policy_version"],model["action"])
+                    else:
+                        LOG.warning("SLA model %s unavailable: %s",model["policy_version"],model["message"])
+            except Exception as exc:
+                LOG.warning("SLA model preparation failed: %s; deadline monitoring remains available",type(exc).__name__)
         stop=asyncio.Event()
         async def worker():
             while not stop.is_set():

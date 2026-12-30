@@ -203,7 +203,7 @@ def _complete(db,ticket,p,order,plan,gid,start):
     return _log(db,ticket["id"],"complete","success","Local mock completion recorded; grievance moved to citizen verification, not closed.",p,start,order=o,receipt=o.completion_receipt)
 
 
-def execute(path,ticket_id,data,*,expected_policy_run_id=None):
+def execute(path,ticket_id,data,*,expected_policy_run_id=None,autonomous=False):
     start=time.monotonic()
     with transaction(path,write=True) as db:
         t=_ticket(db,ticket_id);ds=_dataset(db=db);p=_policy(db,ticket_id,ds)
@@ -212,7 +212,15 @@ def execute(path,ticket_id,data,*,expected_policy_run_id=None):
         # writes while retaining the blocked-attempt audit.
         db.execute("SAVEPOINT action_attempt")
         try:
-            if not data.confirm:raise BLOCK("Explicit confirmation of fictional mock execution is required.")
+            if autonomous:
+                from backend.workflows import autonomy
+                if not autonomy.enabled() or not expected_policy_run_id or data.action!="assign" or data.confirm or data.duplicate_reviewed_as_separate:
+                    raise BLOCK("Server-owner authorization for autonomous mock execution is required.")
+                if t["status"]=="Reopened":
+                    raise BLOCK("Reopened or disputed case requires officer review before mock resolution.")
+                if db.execute("SELECT 1 FROM security_events WHERE ticket=? AND source='citizen_report' AND reason!='private_details_masked' LIMIT 1",(ticket_id,)).fetchone():
+                    raise BLOCK("Input safety screening requires officer review before autonomous execution.")
+            elif not data.confirm:raise BLOCK("Explicit confirmation of fictional mock execution is required.")
             if not p:raise BLOCK("Current policy approval required. Restricted or uncertain cases cannot execute mock tools.")
             if expected_policy_run_id and p.run_id!=expected_policy_run_id:raise BLOCK("Policy changed during the workflow; rerun analysis.")
             if t["status"] not in ACTIVE:raise BLOCK("Case is not awaiting action.")
@@ -220,9 +228,32 @@ def execute(path,ticket_id,data,*,expected_policy_run_id=None):
             gid,rep=_scope(db,ticket_id,ds)
             current=_state(db,ticket_id,ds)
             action=data.action
+            if autonomous:
+                # Derive the action inside this fresh transaction, never from an
+                # LLM or citizen flag. Pause on cancellation; do not replay a
+                # stale/cancelled work order after policy switching.
+                if current.order and current.order.state=="cancelled":
+                    raise BLOCK("Cancelled work order requires officer review before re-assignment.")
+                if current.pending_duplicate_review:
+                    raise BLOCK("Duplicate candidates require independent officer review.")
+                required_tasks=db.execute("SELECT 1 FROM grievance_tasks WHERE ticket=? AND required=1 AND status!='completed' LIMIT 1",(ticket_id,)).fetchone()
+                if "apply_shared" in current.allowed_actions and not required_tasks:
+                    action="apply_shared"
+                elif "automate" in current.allowed_actions and not required_tasks:
+                    action="automate"
+                elif "assign" in current.allowed_actions or "complete" in current.allowed_actions:
+                    action="assign"
+                elif current.order and current.order.state=="assigned" and current.representative_id==ticket_id:
+                    if not _matches(current.order,p,plan,gid):
+                        raise BLOCK("Assigned order is stale; officer review required.")
+                    action="retain_assignment"
+                else:
+                    raise BLOCK(current.message)
             if action in ("assign","complete","automate","apply_shared") and current.pending_duplicate_review and not data.duplicate_reviewed_as_separate:
                 raise BLOCK("Unreviewed duplicate alert. Confirm the group or explicitly verify the remaining candidates are separate incidents.")
-            if action=="assign" and "complete" in current.allowed_actions:
+            if action=="retain_assignment":
+                runs.append(_assign(db,t,p,plan,gid,start)[1])
+            elif action=="assign" and "complete" in current.allowed_actions:
                 runs.append(_assign(db,t,p,plan,gid,start)[1])
             elif action not in current.allowed_actions:
                 raise BLOCK(current.message+" Requested action unavailable.")
@@ -263,6 +294,12 @@ def execute(path,ticket_id,data,*,expected_policy_run_id=None):
         except BLOCK as e:
             db.execute("ROLLBACK TO action_attempt");db.execute("RELEASE action_attempt")
             runs=[_log(db,ticket_id,data.action,"blocked",str(e),p,start)]
+        if autonomous:
+            for i,r in enumerate(runs):
+                r=r.model_copy(update={"rule_codes":[*r.rule_codes,"SERVER_AUTONOMOUS_MOCK"],
+                    "decision":r.decision+" Server-owner autonomous mock mode; simulation only."})
+                db.execute("UPDATE action_runs SET payload=? WHERE id=?",(r.model_dump_json(),r.run_id))
+                runs[i]=r
         return ActionResult(runs=runs,state=_state(db,ticket_id,ds))
 
 

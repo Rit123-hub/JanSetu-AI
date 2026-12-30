@@ -1,8 +1,8 @@
 """Persistent six-agent orchestration for the fictional JanSetu workspace.
 
-Submission queues local-only advisory analysis. A separate authenticated
-request can explicitly authorize a mock resolution after fresh checks.
-No automatic closure, external action or duplicate merge.
+Submission queues local-only analysis. A server-owner opt-in permits
+routine simulated actions, or an officer can explicitly authorize mock
+execution. No automatic closure, external action or duplicate merge.
 """
 import json
 import time
@@ -12,6 +12,7 @@ from threading import Lock
 from backend.core.database import transaction
 from backend.core import input_guard
 from backend.schemas.action import ActionRequest
+from backend.workflows import autonomy
 from backend.services import grievances, datasets, memory, duplicates, predictive, actions
 
 LABELS=["Intake","Policy","Case memory","Duplicate detection","SLA prediction","Mock action"]
@@ -89,7 +90,7 @@ def _finish(path,run,state,message):
 def _progress(path,run):
     with transaction(path,write=True) as db:_save(db,run)
 
-def enqueue(path,ticket_id,*,execute_mock=False,source="officer",once=False):
+def enqueue(path,ticket_id,*,execute_mock=False,source="officer",once=False,autonomous=False):
     grievances.get(path,ticket_id)
     with transaction(path,write=True) as db:
         if once:
@@ -97,14 +98,62 @@ def enqueue(path,ticket_id,*,execute_mock=False,source="officer",once=False):
             if existing:return json.loads(existing["payload"])
         row=db.execute("SELECT payload FROM workflow_runs WHERE ticket=? AND state IN ('queued','running')",(ticket_id,)).fetchone()
         if row:raise Conflict("A workflow is already queued or running for this ticket. Wait for its result.")
-        start=ns()
-        run={"run_id":"WF-"+uuid4().hex,"trace_id":uuid4().hex,"ticket_id":ticket_id,
-             "source":source,"execute_mock":execute_mock,
-             "state":"queued","message":"Waiting for local workflow worker.","queued_at":now(),
-             "started_at":None,"finished_at":None,"started_ns":str(start),"ended_ns":None,"steps":[]}
-        db.execute("INSERT INTO workflow_runs(id,ticket,state,queued_at,updated_at,payload) VALUES (?,?,?,?,?,?)",
-                   (run["run_id"],ticket_id,"queued",time.time(),time.time(),_dump(run)))
+        if source=="citizen_submission" and autonomy.enabled():
+            autonomous=True
+        if autonomous and not autonomy.enabled():
+            raise Conflict("Server-owner autonomous mock mode is disabled.")
+        return _enqueue_db(db,ticket_id,execute_mock=execute_mock,source=source,autonomous=autonomous)
+
+
+def _enqueue_db(db,ticket_id,*,execute_mock=False,source="officer",autonomous=False):
+    start=ns()
+    run={"run_id":"WF-"+uuid4().hex,"trace_id":uuid4().hex,"ticket_id":ticket_id,
+         "source":source,"execute_mock":bool(execute_mock or autonomous),
+         "autonomous":bool(autonomous),
+         "state":"queued","message":"Waiting for local workflow worker.","queued_at":now(),
+         "started_at":None,"finished_at":None,"started_ns":str(start),"ended_ns":None,"steps":[]}
+    db.execute("INSERT INTO workflow_runs(id,ticket,state,queued_at,updated_at,payload) VALUES (?,?,?,?,?,?)",
+               (run["run_id"],ticket_id,"queued",time.time(),time.time(),_dump(run)))
     return run
+
+
+def _resume_changed(db):
+    """Only enrolled, active cases whose external gate inputs changed.
+
+    Never replay an interrupted/error run or a manually superseded run.
+    No auto-retry on a clock tick, expired duplicate alert or new model log.
+    """
+    if not autonomy.enabled():
+        return None
+    rows=db.execute("""SELECT w.payload FROM workflow_runs w JOIN tickets t ON t.id=w.ticket
+        WHERE t.status IN ('Awaiting review','Reopened')
+        AND w.state IN ('review','completed')
+        AND w.rowid=(SELECT MAX(rowid) FROM workflow_runs WHERE ticket=w.ticket)
+        ORDER BY w.queued_at""").fetchall()
+    for row in rows:
+        previous=json.loads(row["payload"])
+        if not previous.get("autonomous") or not previous.get("gate_signature"):
+            continue
+        ticket=previous["ticket_id"]
+        # A previous unresolved duplicate decision is not an invitation to
+        # wait out the alert's expiry. An officer must group matching reports
+        # or take the explicit separate-incident action manually.
+        duplicate_step=next((step for step in previous.get("steps",[])
+                             if step["agent"]==4 and step["status"]=="review"),None)
+        if duplicate_step:
+            refs=duplicate_step.get("refs",[])
+            scan=db.execute("SELECT payload FROM duplicate_runs WHERE id=? AND ticket=?",
+                            (refs[0],ticket)).fetchone() if refs else None
+            candidates=json.loads(scan["payload"]).get("candidates",[]) if scan else []
+            group=db.execute("SELECT group_id FROM incident_members WHERE ticket=?",(ticket,)).fetchone()
+            if not group or not candidates or any(not db.execute(
+                    "SELECT 1 FROM incident_members WHERE ticket=? AND group_id=?",
+                    (candidate["ticket_id"],group["group_id"])).fetchone() for candidate in candidates):
+                continue
+        if autonomy.signature(db,ticket)!=previous["gate_signature"]:
+            return _enqueue_db(db,ticket,source="autonomous_resume",autonomous=True)
+    return None
+
 
 def _claim(path):
     with transaction(path, write=True) as db:
@@ -126,8 +175,13 @@ def _claim(path):
             "SELECT payload FROM workflow_runs WHERE state='queued' ORDER BY queued_at LIMIT 1"
         ).fetchone()
         if not row:
-            return None
-        run = json.loads(row["payload"])
+            run = _resume_changed(db)
+            if not run:
+                return None
+        else:
+            run = json.loads(row["payload"])
+        if run.get("autonomous"):
+            run["gate_signature"]=autonomy.signature(db,run["ticket_id"])
         run["state"] = "running"
         run["started_at"] = now()
         run["message"] = "Checking persisted intake and policy."
@@ -231,8 +285,8 @@ def process_next(path):
             started = ns()
             active_input = {"policy_permitted": True, "duplicate_scan_requested": True}
             active_output = {}
-            d = duplicates.scan(path, t)
-            dup_ok = d.run.status in ("matches", "no_match")
+            d = duplicates.scan(path, t, workflow=True)
+            dup_ok = d.run.status in ("matches", "no_match", "grouped")
             scan_result = d.run.status if dup_ok or d.run.status == "error" else "unavailable"
             active_output = {"scan_result": scan_result}
             if dup_ok:
@@ -244,7 +298,7 @@ def process_next(path):
             _step(
                 run, 4, "review" if d.run.status == "matches" else "complete" if dup_ok
                 else "error" if d.run.status == "error" else "blocked",
-                str(len(d.candidates)) + " possible duplicate candidates."
+                d.run.decision if d.run.status=="grouped" else str(len(d.candidates)) + " possible duplicate candidates."
                 if dup_ok else "Duplicate scan unavailable or blocked.",
                 started=started, refs=[d.run.run_id],
                 input_summary=active_input, output_summary=active_output,
@@ -290,7 +344,7 @@ def process_next(path):
                 "mock_execution_attempted": False,
             }
 
-            if not run["execute_mock"]:
+            if not run["execute_mock"] or (run.get("autonomous") and not autonomy.enabled()):
                 _step(
                     run, 6, "waiting",
                     "Authenticated officer must explicitly authorize mock execution.",
@@ -328,6 +382,34 @@ def process_next(path):
                     output_summary={**active_output, "reason": "policy_changed"},
                 )
                 return _finish(path, run, "review", "Policy changed during analysis.")
+
+            if run.get("autonomous"):
+                active_input["mock_action_mode"]="autonomous"
+                active_output["mock_execution_attempted"]=True
+                result=actions.execute(
+                    path,t,ActionRequest(action="assign"),
+                    expected_policy_run_id=p.run_id,autonomous=True,
+                )
+                blocked=any(x.status=="blocked" for x in result.runs)
+                order=result.state.shared_order if result.state.representative_id and result.state.representative_id!=t else result.state.order
+                confirmed=result.state.ticket_status=="Awaiting confirmation"
+                active_output.update(execution_gate_blocked=blocked,citizen_confirmation_required=confirmed)
+                if order:
+                    active_output["mock_work_order_state"]=order.state
+                if confirmed and not blocked:
+                    message="Simulated completion recorded automatically; independent citizen verification required."
+                elif blocked:
+                    message="Autonomous action paused. "+result.runs[-1].decision
+                    active_output["reason"]="execution_gate_blocked"
+                else:
+                    message="Mock work order assigned automatically. "+result.state.message
+                    if not confirmed:
+                        message+=" Required evidence, department tasks or review must be satisfied before completion."
+                    active_output["reason"]="completion_gate_pending"
+                _step(run,6,"blocked" if blocked else "complete" if confirmed else "waiting",message,
+                      started=started,refs=[x.run_id for x in result.runs],
+                      input_summary=active_input,output_summary=active_output)
+                return _finish(path,run,"completed" if confirmed and not blocked else "review",message)
 
             s = actions.state(path, t)
             for field in ("evidence_required","evidence_approved"):
@@ -386,7 +468,7 @@ def overview(path):
     with transaction(path) as db:
         rows=db.execute("SELECT payload,export_state FROM workflow_runs ORDER BY queued_at DESC LIMIT 100").fetchall()
         counts={r["state"]:r["n"] for r in db.execute("SELECT state,COUNT(*) n FROM workflow_runs GROUP BY state")}
-    return {"counts":counts,"runs":[{**json.loads(r["payload"]),"export_state":r["export_state"]} for r in rows]}
+    return {"autonomous_mock_enabled":autonomy.enabled(),"counts":counts,"runs":[{**json.loads(r["payload"]),"export_state":r["export_state"]} for r in rows]}
 
 def latest(path,ticket_id):
     grievances.get(path,ticket_id)

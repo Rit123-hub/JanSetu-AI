@@ -31,6 +31,51 @@ class ScoreTests(unittest.TestCase):
         self.assertEqual(agent.locality_similarity("Nanded","Nanded"),0)
         self.assertEqual(agent.locality_similarity("Demo Ward East","Demo Ward West"),.5)
 
+    def test_multilingual_locality_aliases_are_symmetric(self):
+        cases = [
+            ("Chaitanya Nagar, Nanded", "चैतन्य नगर, नांदेड"),
+            ("Chaitanyanagar, Nanded", "चैतन्यनगर, नांदेड़"),
+            ("चैतन्य नगर, नांदेड", "चैतन्यनगर, नांदेड़"),
+            ("Shivaji Nagar, Nanded", "शिवाजीनगर, नांदेड"),
+            ("Ward 04, Nanded", "प्रभाग ०४, नांदेड"),
+            ("Ward 04, Nanded", "वार्ड ०४, Nanded"),
+            ("Wazirabad, Nanded", "वज़ीराबाद, नांदेड़"),
+        ]
+        for a,b in cases:
+            with self.subTest(a=a,b=b):
+                self.assertEqual(agent.locality_similarity(a,b),1)
+                self.assertEqual(agent.locality_similarity(b,a),1)
+
+    def test_multilingual_locality_rejects_conflicts_and_unknown_aliases(self):
+        cases = [
+            ("Chaitanya Nagar, Nanded", "शिवाजी नगर, नांदेड"),
+            ("Ward 04, Nanded", "प्रभाग ०७, नांदेड"),
+            ("Ward 04, Nanded", "प्रभाग, नांदेड"),
+            ("Chaitanya Nagar, Nanded", "चैतन्य नगर, भोकर"),
+            ("Nanded", "नांदेड"),
+            ("Unknown Place, Nanded", "अज्ञात ठिकाण, नांदेड"),
+            ("Chaitanya Nagar, Nanded East", "चैतन्य नगर, नांदेड पश्चिम"),
+            ("Demo Ward 04, Nanded East", "डेमो प्रभाग ०४, नांदेड पश्चिम"),
+            ("Chaitanya Nagar Nanded Ward 04 Main Road East", "शिवाजी नगर Nanded Ward 04 Main Road East"),
+            ("Chaitanya Nagar, Nanded", "चैतन्य नगरवाडी, नांदेड"),
+        ]
+        for a,b in cases:
+            with self.subTest(a=a,b=b):
+                self.assertLess(agent.locality_similarity(a,b), agent.LOCALITY_MIN)
+        # Extra unknown words are retained and still affect the score.
+        self.assertIn("नगरवाडी",agent.tokens("चैतन्य नगरवाडी, नांदेड"))
+
+    def test_multilingual_alias_prefilter_still_requires_semantic_match(self):
+        s={"id":"EN", "category_id":"C001", "locality":"Chaitanya Nagar, Nanded",
+           "submitted_at":"2026-12-30 10:00:00", "complaint":"Pothole", "policy_run_id":"POL-1"}
+        mr={**s,"id":"MR","locality":"चैतन्य नगर, नांदेड","complaint":"रस्त्यावर खड्डा पडला आहे"}
+        unrelated={**mr,"id":"OTHER","complaint":"UNRELATED"}
+        diagnostics={}
+        shortlist=agent.prefilter(s,[mr,unrelated],diagnostics=diagnostics)
+        self.assertEqual(diagnostics["within_window"],2)
+        self.assertEqual(len(shortlist),2)
+        self.assertEqual([m["ticket_id"] for m in agent.score(s,shortlist,embed=stub_embedding)],["MR"])
+
     def test_scoring_hard_gates_and_weights(self):
         source={"id":"JS-a","category_id":"C001","locality":"Demo Ward 04","submitted_at":"2026-12-22 03:00:00","complaint":"Potholes","policy_run_id":"POL-1"}
         matching={**source,"id":"JS-b","policy_run_id":"POL-2","complaint":"A damaged road"}
@@ -96,6 +141,54 @@ class DuplicateAPITests(unittest.TestCase):
         self.assertNotIn("UNIQUE_B",json.dumps(audit))
         self.assertEqual(self.client.get("/api/duplicates/groups").json()["groups"],[])
         self.assertEqual(self.client.get("/api/overview").json()["total"],2)
+
+    def test_marathi_english_and_hindi_aliases_reach_embeddings_without_gemini(self):
+        a=self.ticket("A pothole on the main road in Chaitanya Nagar",locality="Chaitanya Nagar, Nanded")
+        b=self.ticket("चैतन्य नगरमध्ये मुख्य रस्त्यावर खड्डा पडला आहे",locality="चैतन्य नगर, नांदेड")
+        c=self.ticket("चैतन्य नगर की मुख्य सड़क पर गड्ढा है",locality="चैतन्यनगर, नांदेड़")
+        before=[self.client.get(f"/api/tickets/{t}").json() for t in (a,b,c)]
+        with patch("backend.agents.policy_agent.httpx.post") as post:
+            for source,targets in ((a,{b,c}),(b,{a,c}),(c,{a,b})):
+                result=self.scan(source)
+                self.assertEqual(result["run"]["status"],"matches")
+                self.assertEqual(result["run"]["compared"],2)
+                self.assertEqual(result["run"]["criteria"]["locality_normalization"],"nanded_demo_aliases_v1")
+                self.assertEqual({x["ticket_id"] for x in result["candidates"]},targets)
+                self.assertTrue(all(x["locality"]==1 for x in result["candidates"]))
+            post.assert_not_called()
+        self.assertEqual(self.client.get("/api/duplicates/groups").json()["groups"],[])
+        result=self.scan(a)
+        self.assertEqual(self.confirm(a,b,result["run"]["run_id"],False).status_code,409)
+        group=self.confirm(a,b,result["run"]["run_id"])
+        self.assertEqual(group.status_code,200)
+        self.assertEqual({m["ticket_id"] for m in group.json()["members"]},{a,b})
+        self.assertEqual([self.client.get(f"/api/tickets/{t}").json() for t in (a,b,c)],before)
+
+    def test_aliases_do_not_bypass_safety_or_other_matching_gates(self):
+        a=self.ticket(locality="Ward 04, Nanded")
+        self.ticket(locality="प्रभाग ०७, नांदेड")
+        self.ticket(locality="प्रभाग ०४, नांदेड",category="C009")
+        self.ticket(locality="प्रभाग ०४, नांदेड",category="C017")
+        closed=self.ticket(locality="प्रभाग ०४, नांदेड")
+        old=self.ticket(locality="प्रभाग ०४, नांदेड")
+        with transaction(self.path,write=True) as db:
+            db.execute("UPDATE events SET created=? WHERE ticket=?",
+                ((datetime.now(timezone.utc)-timedelta(days=9)).isoformat(),old))
+            db.execute("UPDATE tickets SET status='Closed' WHERE id=?",(closed,))
+        self.encoder.reset_mock()
+        result=self.scan(a)
+        self.assertEqual(result["run"]["status"],"no_match")
+        self.assertEqual(result["run"]["prefiltered"],0)
+        self.assertIn("locality overlap",result["run"]["decision"])
+        self.encoder.assert_not_called()
+
+    def test_low_semantic_similarity_has_distinct_diagnostic(self):
+        a=self.ticket(locality="Ward 04, Nanded")
+        self.ticket("UNRELATED",locality="प्रभाग ०४, नांदेड")
+        result=self.scan(a)
+        self.assertEqual(result["run"]["status"],"no_match")
+        self.assertEqual(result["run"]["compared"],1)
+        self.assertIn("semantic and combined",result["run"]["decision"])
 
     def test_group_confirmation_preserves_all_states_and_events_then_dissolve(self):
         a,b=self.pair()

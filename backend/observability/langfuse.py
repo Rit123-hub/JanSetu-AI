@@ -44,7 +44,7 @@ REASONS = (
     "policy_review_required", "ticket_not_awaiting_action",
     "officer_authorization_required", "required_analysis_incomplete",
     "duplicate_review_required", "policy_changed", "execution_gate_blocked",
-    "workflow_error", "worker_interrupted",
+    "workflow_error", "worker_interrupted", "completion_gate_pending",
 )
 
 INPUT_RULES = {
@@ -59,7 +59,7 @@ INPUT_RULES = {
         "duplicate_scan_available": bool,
         "duplicate_candidates_found": bool,
         "policy_snapshot_consistent": bool,
-        "mock_action_mode": ("apply_shared", "automate"),
+        "mock_action_mode": ("apply_shared", "automate", "autonomous"),
         "evidence_required": bool,
         "evidence_approved": bool,
     },
@@ -81,7 +81,7 @@ OUTPUT_RULES = {
         "search_engine": ("FAISS IndexFlatIP", "NumPy exact cosine"),
     },
     4: {
-        "scan_result": ("matches", "no_match", "error", "unavailable"),
+        "scan_result": ("matches", "grouped", "no_match", "error", "unavailable"),
         "candidate_count": int,
         "records_compared": int,
         "duplicate_review_required": bool,
