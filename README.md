@@ -43,10 +43,20 @@ or closes a case. See [UPGRADE_EXTENSION04.md](UPGRADE_EXTENSION04.md) for safe
 incremental installation, demo cases, integration and limitations. Extension 03
 is intentionally not included.
 
+## HackFusion Extension 05
+
+Offline-friendly citizen intake saves one unfinished draft and one confirmed
+pending report on the browser. Registration uses an idempotency capability
+and a transactional SQLite receipt, so retries recover the same tracking ID.
+An officer-only **Citizen follow-up** dashboard records in-app reminders
+and attention flags for missing replies; silence never closes a grievance.
+See [UPGRADE_EXTENSION05.md](UPGRADE_EXTENSION05.md) for installation, demo
+timers, testing, and limitations. Extension 03 remains separate.
+
 ## Windows / VS Code
 
-For an existing installation with Extensions 01 and 02, use the incremental
-Extension 04 installer or Git patch in [UPGRADE_EXTENSION04.md](UPGRADE_EXTENSION04.md).
+For an existing installation with Extension 04, use the incremental
+Extension 05 installer or Git patch in [UPGRADE_EXTENSION05.md](UPGRADE_EXTENSION05.md).
 Do not overwrite teammate changes. Keep .env, .venv, .git and data/jansetu.db.
 They are intentionally omitted from the ZIP. See [UPGRADE_FINAL.md](UPGRADE_FINAL.md)
 for Langfuse configuration and fresh-trace verification.
@@ -116,3 +126,7 @@ The CSVs, vector index, database and secrets are excluded from Git.
 - `data/raw/`, `data/processed/`: ignored data and generated dense vectors
 - `tests/`: automated regression tests
 - `docs/`: API and dataset source documentation
+
+### Extension 05 optional notification delivery
+
+Optional consent-based SMS/email reminders use the same follow-up events. Default delivery is simulated; live delivery is restricted to an operator-approved test inbox/phone and configured SMTP/Twilio credentials. The app continues to record in-app reminders and never closes on silence. See [notification upgrade](UPGRADE_EXTENSION05_NOTIFICATIONS.md) and the blank `NOTIFICATIONS.env.example` configuration template.

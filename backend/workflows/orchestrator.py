@@ -89,9 +89,12 @@ def _finish(path,run,state,message):
 def _progress(path,run):
     with transaction(path,write=True) as db:_save(db,run)
 
-def enqueue(path,ticket_id,*,execute_mock=False,source="officer"):
+def enqueue(path,ticket_id,*,execute_mock=False,source="officer",once=False):
     grievances.get(path,ticket_id)
     with transaction(path,write=True) as db:
+        if once:
+            existing=db.execute("SELECT payload FROM workflow_runs WHERE ticket=? ORDER BY queued_at LIMIT 1",(ticket_id,)).fetchone()
+            if existing:return json.loads(existing["payload"])
         row=db.execute("SELECT payload FROM workflow_runs WHERE ticket=? AND state IN ('queued','running')",(ticket_id,)).fetchone()
         if row:raise Conflict("A workflow is already queued or running for this ticket. Wait for its result.")
         start=ns()

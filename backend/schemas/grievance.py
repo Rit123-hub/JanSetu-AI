@@ -34,9 +34,17 @@ class SecurityNotice(BaseModel):
     instructions_blocked: bool = False
     private_details_masked: bool = False
 
+class CitizenFollowup(BaseModel):
+    kind: Literal["missing_details","confirmation"]
+    waiting_since: str
+    reminders: int = Field(ge=0,le=2)
+    last_reminder: str | None = None
+    attention_required: bool
+
 class Ticket(QueueItem):
     complaint: str
     events: list[Event]
     policy: PolicyDecision | None = None
     security_notice: SecurityNotice = Field(default_factory=SecurityNotice)
     verification_code: str | None = Field(default=None,repr=False)
+    followup: CitizenFollowup | None = None

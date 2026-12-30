@@ -142,6 +142,46 @@ CREATE TABLE IF NOT EXISTS evidence_reviews (
  note TEXT NOT NULL, corroborated INTEGER NOT NULL CHECK(corroborated IN (0,1)),
  created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS submission_receipts (
+ key_hash TEXT PRIMARY KEY, request_hash TEXT NOT NULL,
+ ticket TEXT NOT NULL UNIQUE REFERENCES tickets(id),
+ state TEXT NOT NULL CHECK(state IN ('pending','processing','done')),
+ claim_token TEXT, claimed_at REAL NOT NULL DEFAULT 0,
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS citizen_followups (
+ id TEXT PRIMARY KEY, ticket TEXT NOT NULL REFERENCES tickets(id),
+ kind TEXT NOT NULL CHECK(kind IN ('missing_details','confirmation')),
+ anchor TEXT NOT NULL, waiting_since TEXT NOT NULL,
+ active INTEGER NOT NULL CHECK(active IN (0,1)),
+ ended_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS active_followup_idx ON citizen_followups(ticket) WHERE active=1;
+CREATE TABLE IF NOT EXISTS citizen_reminders (
+ followup_id TEXT NOT NULL REFERENCES citizen_followups(id),
+ event_type TEXT NOT NULL CHECK(event_type IN ('reminder_1','reminder_2','attention')),
+ created_at TEXT NOT NULL, PRIMARY KEY(followup_id,event_type)
+);
+-- Separate contact consent and delivery ledger; never store recipient addresses here.
+CREATE TABLE IF NOT EXISTS notification_preferences (
+ ticket TEXT NOT NULL REFERENCES tickets(id),
+ channel TEXT NOT NULL CHECK(channel IN ('sms','email')),
+ mode TEXT NOT NULL CHECK(mode IN ('demo','live')),
+ target_tag TEXT NOT NULL, consent_id TEXT NOT NULL, consent_at TEXT NOT NULL,
+ PRIMARY KEY(ticket,channel)
+);
+CREATE TABLE IF NOT EXISTS notification_deliveries (
+ id TEXT PRIMARY KEY,
+ followup_id TEXT NOT NULL, event_type TEXT NOT NULL,
+ channel TEXT NOT NULL CHECK(channel IN ('sms','email')),
+ mode TEXT NOT NULL CHECK(mode IN ('demo','live')),
+ consent_id TEXT NOT NULL, target_tag TEXT NOT NULL,
+ state TEXT NOT NULL CHECK(state IN ('pending','sending','simulated','accepted','failed','uncertain','cancelled')),
+ created_at TEXT NOT NULL, attempted_at TEXT, finished_at TEXT, reason TEXT,
+ UNIQUE(followup_id,event_type,channel),
+ FOREIGN KEY(followup_id,event_type) REFERENCES citizen_reminders(followup_id,event_type)
+);
+CREATE INDEX IF NOT EXISTS notification_pending_idx ON notification_deliveries(state,created_at);
 CREATE TABLE IF NOT EXISTS monitor_cycles (
  id TEXT PRIMARY KEY, created TEXT NOT NULL, payload TEXT NOT NULL
 );

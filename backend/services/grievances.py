@@ -34,28 +34,31 @@ def _view(db, ticket_id):
     )
     return {**dict(row), "events": [dict(event) for event in events]}
 
-def create(path: Path, data: Complaint, *, issue_code=False):
+def _insert(db, data: Complaint, *, issue_code=False, verification_code=None):
     ticket_id = "JS-" + uuid4().hex
     complaint = input_guard.screen(data.complaint)
     locality = input_guard.screen(data.locality)
+    db.execute(
+        "INSERT INTO tickets(id,locality,complaint,status) VALUES (?,?,?,'Awaiting review')",
+        (ticket_id, locality.redacted, complaint.redacted),
+    )
+    db.execute(
+        "INSERT INTO events(ticket,actor,note) VALUES (?,'Citizen','Complaint submitted')",
+        (ticket_id,),
+    )
+    security_audit.record(db, "citizen_report", set(complaint.reasons) | set(locality.reasons),
+                          private=complaint.private or locality.private, ticket=ticket_id)
+    result=_view(db,ticket_id)
+    from backend.services import live_policy
+    live_policy.set_context(db,result,getattr(data,"taluka",None),getattr(data,"answers",{}))
+    if issue_code:
+        from backend.core.security import issue_citizen_token
+        result["verification_code"]=issue_citizen_token(db,ticket_id,token=verification_code)
+    return result
+
+def create(path: Path, data: Complaint, *, issue_code=False):
     with transaction(path, write=True) as db:
-        db.execute(
-            "INSERT INTO tickets(id,locality,complaint,status) VALUES (?,?,?,'Awaiting review')",
-            (ticket_id, locality.redacted, complaint.redacted),
-        )
-        db.execute(
-            "INSERT INTO events(ticket,actor,note) VALUES (?,'Citizen','Complaint submitted')",
-            (ticket_id,),
-        )
-        security_audit.record(db, "citizen_report", set(complaint.reasons) | set(locality.reasons),
-                              private=complaint.private or locality.private, ticket=ticket_id)
-        result=_view(db,ticket_id)
-        from backend.services import live_policy
-        live_policy.set_context(db,result,getattr(data,"taluka",None),getattr(data,"answers",{}))
-        if issue_code:
-            from backend.core.security import issue_citizen_token
-            result["verification_code"]=issue_citizen_token(db,ticket_id)
-        return result
+        return _insert(db,data,issue_code=issue_code)
 
 def get(path: Path, ticket_id: str):
     with transaction(path) as db:
@@ -125,7 +128,7 @@ def overview(path: Path):
 
 def audit_feed(path: Path):
     """Minimal case-event metadata; raw resolution notes and complaint text omitted."""
-    allowed = {"Complaint submitted", "Awaiting confirmation", "Closed", "Reopened", "Mock work order assigned", "Mock escalation recorded", "Field evidence submitted", "Field evidence review recorded"}
+    allowed = {"Complaint submitted", "Awaiting confirmation", "Closed", "Reopened", "Mock work order assigned", "Mock escalation recorded", "Field evidence submitted", "Field evidence review recorded", "Citizen reminder recorded", "Citizen reply overdue"}
     with transaction(path) as db:
         result = []
         for row in db.execute(

@@ -1,6 +1,7 @@
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
 from backend.schemas.grievance import Complaint, Decision, QueueItem, Ticket, TicketSubmission
-from backend.services import grievances, policy, live_policy
+from backend.services import grievances, policy, live_policy, submissions
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 from backend.core import security, input_guard
 from backend.services import security_audit
@@ -9,8 +10,20 @@ from backend.workflows import orchestrator
 router = APIRouter(prefix="/api", tags=["Grievances"])
 
 @router.post("/tickets", status_code=201, response_model=Ticket)
-def create(data: TicketSubmission, request: Request):
+def create(data: TicketSubmission, request: Request, response: Response):
     path=request.app.state.database
+    key=request.headers.get("Idempotency-Key")
+    if key is not None:
+        try:
+            ticket,fresh=submissions.register(path,data,key,issue_code=request.app.state.enforce_auth,worker_enabled=request.app.state.worker_enabled)
+        except submissions.Conflict as exc:raise HTTPException(409,str(exc)) from None
+        except submissions.RetryLater as exc:raise HTTPException(503,str(exc),headers={"Retry-After":"5"}) from None
+        except (ValueError,live_policy.UpdateError) as exc:
+            raise HTTPException(422,"Invalid submission key or required field. Check the report before retrying.") from None
+        if ticket is None:
+            return JSONResponse({"pending":True,"message":"Registration is in progress; retry the same submission."},status_code=202,headers={"Retry-After":"5"})
+        response.status_code=201 if fresh else 200
+        return policy.public_ticket(path,ticket)
     try: ticket=grievances.create(path, data,issue_code=request.app.state.enforce_auth)
     except live_policy.UpdateError as exc: raise HTTPException(422,str(exc)) from None
     policy.assess(path,ticket["id"],data.policy_consent)

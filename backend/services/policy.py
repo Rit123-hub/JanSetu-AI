@@ -63,7 +63,11 @@ def public_ticket(path,ticket):
           "security_notice": {"instructions_blocked": bool(complaint.reasons or locality.reasons or recorded.intersection(input_guard.PATTERNS)),
                               "private_details_masked": complaint.private or locality.private or "private_details_masked" in recorded},
           "events": [{**event, "note": input_guard.redact(event["note"])} for event in ticket["events"]]}
-    if is_restricted(path,ticket["id"]):
+    protected=is_restricted(path,ticket["id"])
+    from backend.services import followups
+    with transaction(path) as db:
+        view["followup"]=followups.public_status(db,ticket["id"],ticket["status"],decision,protected)
+    if protected:
         if view["policy"]:
             view["policy"]["taluka"]=None
             view["policy"]["missing_fields"]=[]
