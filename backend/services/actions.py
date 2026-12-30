@@ -181,6 +181,8 @@ def _apply(db,ticket_id,order):
     if _applied(db,ticket_id,order.order_id):
         raise BLOCK("This simulated completion was already applied to the grievance.")
     if db.execute("SELECT 1 FROM grievance_tasks WHERE ticket=? AND required=1 AND status!='completed' LIMIT 1",(ticket_id,)).fetchone():raise BLOCK("Department tasks are still incomplete; the grievance stays open.")
+    from backend.services import accountability
+    accountability.check_case(db,ticket_id)
     cur=db.execute("UPDATE tickets SET status='Awaiting confirmation' WHERE id=? AND status IN ('Awaiting review','Reopened')",(ticket_id,))
     if cur.rowcount!=1:raise BLOCK("Case is no longer awaiting action.")
     db.execute("INSERT INTO action_applications(ticket,order_id,created) VALUES (?,?,?)",(ticket_id,order.order_id,now()))

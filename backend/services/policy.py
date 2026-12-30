@@ -64,9 +64,11 @@ def public_ticket(path,ticket):
                               "private_details_masked": complaint.private or locality.private or "private_details_masked" in recorded},
           "events": [{**event, "note": input_guard.redact(event["note"])} for event in ticket["events"]]}
     protected=is_restricted(path,ticket["id"])
-    from backend.services import followups
+    from backend.services import followups, accountability
     with transaction(path) as db:
         view["followup"]=followups.public_status(db,ticket["id"],ticket["status"],decision,protected)
+        view["responsibility"]=None if protected else accountability.public_status(db,ticket["id"],ticket["status"])
+        view["resolution_anchor"]=None if protected else accountability.resolution_anchor(db,ticket["id"])
     if protected:
         if view["policy"]:
             view["policy"]["taluka"]=None

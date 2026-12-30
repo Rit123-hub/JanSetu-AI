@@ -7,7 +7,8 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parents[1]
-load_dotenv(ROOT / ".env")
+if os.getenv("JANSETU_SKIP_DOTENV") != "1":
+    load_dotenv(ROOT / ".env")
 
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
@@ -29,6 +30,7 @@ from backend.api.followups import router as followup_router, citizen_router as n
 
 from backend.api.tasks import router as task_router
 from backend.api.hotspots import router as hotspot_router
+from backend.api.accountability import router as accountability_router
 from backend.services import security_audit
 from backend.core.database import initialize, transaction
 from backend.core import security
@@ -117,7 +119,7 @@ def create_app(database:Path|None=None,*,enforce_auth=True,monitor_enabled=None)
         # Avoid reflecting passwords, verification codes, recordings or complaints.
         return JSONResponse({"detail":"Invalid request. Check the required fields and formats."},status_code=422)
 
-    for r in (router,intake_router,policy_router,memory_router,duplicate_router,predictive_router,action_router,auth_router,workflow_router,security_router,evidence_router,followup_router,notification_router,task_router,hotspot_router):
+    for r in (router,intake_router,policy_router,memory_router,duplicate_router,predictive_router,action_router,auth_router,workflow_router,security_router,evidence_router,followup_router,notification_router,task_router,hotspot_router,accountability_router):
         app.include_router(r)
 
     @app.get("/",include_in_schema=False)

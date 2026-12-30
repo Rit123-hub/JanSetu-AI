@@ -215,7 +215,7 @@ class FieldEvidenceTests(unittest.TestCase):
         replacement,_=self.upload(t,data);self.review(t,replacement,corroborated=True)
         self.assertEqual(self.resolve(t).status_code,200)
         self.client.post("/api/auth/logout")
-        r=self.client.post("/api/tickets/"+t["id"]+"/decisions",json={"action":"reopen","verification_code":t["verification_code"],"note":"Fictional repair still incomplete."})
+        r=self.client.post("/api/tickets/"+t["id"]+"/decisions",json={"action":"reopen","verification_code":t["verification_code"],"resolution_anchor":self.client.get("/api/tickets/"+t["id"]).json()["resolution_anchor"],"note":"Fictional repair still incomplete."})
         self.assertEqual(r.json()["status"],"Reopened")
         self.login()
         self.assertEqual(self.client.get(self.path_for(t)).json()["status"],"missing")

@@ -1,4 +1,4 @@
-const CACHE="jansetu-offline-shell-v7-hotspots";
+const CACHE="jansetu-offline-shell-v8-accountability";
 self.addEventListener("install",event=>{
     event.waitUntil((async()=>{
         const cache=await caches.open(CACHE);

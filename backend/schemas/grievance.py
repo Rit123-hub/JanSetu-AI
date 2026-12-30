@@ -19,6 +19,7 @@ class Decision(BaseModel):
     action: Literal["resolve", "confirm", "reopen"]
     note: str = Field(default="", max_length=500)
     verification_code: str = Field(default="",max_length=128,repr=False)
+    resolution_anchor: int | None = Field(default=None,gt=0)
 
 class Event(BaseModel):
     actor: str
@@ -48,3 +49,5 @@ class Ticket(QueueItem):
     security_notice: SecurityNotice = Field(default_factory=SecurityNotice)
     verification_code: str | None = Field(default=None,repr=False)
     followup: CitizenFollowup | None = None
+    resolution_anchor: int | None = None
+    responsibility: dict | None = None

@@ -241,6 +241,8 @@ def assess_decision(db, ticket, previous, ds, *, refresh=False, sticky=False):
 
 def persist_decision(db, p):
     db.execute("INSERT INTO policy_runs(id,ticket,restricted,payload) VALUES (?,?,?,?)",(p.run_id,p.ticket_id,int(p.restricted),p.model_dump_json()))
+    from backend.services import accountability
+    accountability.sync_policy(db,p.ticket_id,p)
 
 def _recheck(db, ticket, ds, reason):
     row=db.execute("SELECT payload FROM policy_runs WHERE ticket=? ORDER BY rowid DESC LIMIT 1",(ticket["id"],)).fetchone()

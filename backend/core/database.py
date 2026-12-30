@@ -202,6 +202,27 @@ CREATE TABLE IF NOT EXISTS hotspot_reviews (
  key TEXT NOT NULL, signature TEXT NOT NULL, decision TEXT NOT NULL, note TEXT NOT NULL, proposal TEXT NOT NULL,
  created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(key,signature)
 );
+-- Extension 07: additive ownership, deadlines, trigger ledger and in-app inbox.
+CREATE TABLE IF NOT EXISTS case_escalation_state (
+ ticket TEXT PRIMARY KEY REFERENCES tickets(id),
+ submitted_at TEXT NOT NULL, original_due_at TEXT, policy_due_at TEXT,
+ policy_version TEXT NOT NULL, department TEXT NOT NULL, duty_owner TEXT NOT NULL,
+ level INTEGER NOT NULL CHECK(level BETWEEN 0 AND 2),
+ owner TEXT NOT NULL, due_at TEXT, deadline_revision INTEGER NOT NULL DEFAULT 0,
+ supervisor_hours INTEGER NOT NULL, senior_hours INTEGER NOT NULL,
+ human_attention INTEGER NOT NULL DEFAULT 0 CHECK(human_attention IN (0,1)),
+ demo_clock TEXT
+);
+CREATE TABLE IF NOT EXISTS case_escalation_events (
+ seq INTEGER PRIMARY KEY, ticket TEXT NOT NULL REFERENCES tickets(id),
+ trigger_key TEXT NOT NULL, kind TEXT NOT NULL,
+ created_at TEXT NOT NULL, reason TEXT NOT NULL,
+ from_level INTEGER, to_level INTEGER NOT NULL, from_owner TEXT, to_owner TEXT NOT NULL,
+ previous_due_at TEXT, next_due_at TEXT, policy_version TEXT NOT NULL,
+ notify_owner TEXT, acknowledged_at TEXT,
+ UNIQUE(ticket,trigger_key)
+);
+CREATE INDEX IF NOT EXISTS case_escalation_events_ticket ON case_escalation_events(ticket,seq);
 CREATE TABLE IF NOT EXISTS monitor_cycles (
  id TEXT PRIMARY KEY, created TEXT NOT NULL, payload TEXT NOT NULL
 );

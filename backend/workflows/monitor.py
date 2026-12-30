@@ -3,7 +3,7 @@ from datetime import datetime,timezone
 from uuid import uuid4
 import json,time,os
 from backend.core.database import transaction
-from backend.services import predictive
+from backend.services import predictive, accountability
 from backend.observability import langfuse
 
 def interval():
@@ -20,6 +20,10 @@ def cycle(path):
             "state":"ok","monitored":v["monitored"],"counts":v["counts"],"review_excluded":v["review_excluded"],"verification_pending":v["verification_pending"]}
     except Exception:
         result={"id":"MON-"+uuid4().hex,"created":datetime.now(timezone.utc).isoformat(),"state":"error","monitored":0,"counts":{}}
+    try:
+        result["accountability"]=accountability.cycle(path)
+    except Exception:
+        result["accountability"]={"state":"error","processed":0}
     result["latency_ms"]=int((time.monotonic()-t)*1000)
     with transaction(path,write=True) as db:
         db.execute("INSERT INTO monitor_cycles(id,created,payload) VALUES (?,?,?)",(result["id"],result["created"],json.dumps(result)))
