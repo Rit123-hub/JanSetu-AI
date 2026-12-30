@@ -1,0 +1,26 @@
+const fs=require("node:fs"),vm=require("node:vm"),assert=require("node:assert/strict");
+const source=fs.readFileSync("frontend/index.html","utf8").split("<script>",2)[1].split('document.querySelectorAll("[data-page]").forEach(btn=>btn.onclick=')[0];
+const nodes={};
+function el(){return {innerHTML:"",style:{},isConnected:true,classList:{toggle(){}},querySelectorAll:()=>[]};}
+const root=el(),ctx={document:{getElementById:id=>id==="main"?root:(nodes[id]??=el()),querySelectorAll:()=>[]},window:{addEventListener(){}},navigator:{},setTimeout,clearTimeout,setInterval,clearInterval,console};
+vm.createContext(ctx);vm.runInContext(source,ctx);
+ctx.ticket={id:"JS-demo",policy:{restricted:false}};
+ctx.data={required:true,status:"pending",message:"Human review required <script>",can_upload:true,latest:{evidence_id:"EVD-test",created_at:"2026-12-29T10:00:00Z",review_state:"pending",stale:false,reviews:[],report:{recommendation:"plausible",pair_similarity:"distinct",gps_status:"consistent",time_status:"ordered",location_label_status:"overlap",blocking_flags:[],uncertainty_flags:[],vision:{scene_match:"consistent",complaint_match:"consistent",visible_change:"plausible_improvement",observations:["<script>"],uncertainty:"Not proof"}}}};
+const render=()=>vm.runInContext("evidenceHtml(data,ticket.id)",ctx);
+assert(vm.runInContext('adminPages.has("evidence")',ctx));
+assert.equal(vm.runInContext("evidencePanel(ticket,false)",ctx),"");
+assert(vm.runInContext("evidencePanel(ticket,true)",ctx).includes("Field verification"));
+ctx.ticket.policy.restricted=true;assert.equal(vm.runInContext("evidencePanel(ticket,true)",ctx),"");
+ctx.ticket.policy.restricted=false;
+let html=render();
+assert(html.includes("/api/evidence/tickets/JS-demo/EVD-test/images/before"));
+assert(html.includes("/api/evidence/tickets/JS-demo/EVD-test/images/after"));
+assert(html.includes('data-evidence-review="approve"'));
+assert(html.includes("&lt;script&gt;"));assert(!html.includes("<script>"));
+ctx.data.latest.report.blocking_flags=["identical_photo"];
+html=render();assert(!html.includes('data-evidence-review="approve"'));assert(html.includes("Request more evidence"));
+ctx.data.latest.report.blocking_flags=[];ctx.data.latest.report.uncertainty_flags=["missing_exif_time"];
+html=render();assert(html.includes("evidenceCorroborated"));assert(html.includes('data-evidence-review="approve"'));
+ctx.data.latest.stale=true;assert(!render().includes('data-evidence-review="approve"'));
+ctx.fakeAPI=async path=>{assert.equal(path,"/api/evidence/overview");return {counts:{missing:1,pending:1,approved:0},items:[{ticket_id:"JS-demo",status:"pending",recommendation:"needs_corroboration",category_id:"C001"}]}};
+(async()=>{vm.runInContext('api=fakeAPI;page="evidence"',ctx);await vm.runInContext("renderEvidenceCenter()",ctx);assert(root.innerHTML.includes("Evidence review queue"));assert(root.innerHTML.includes("Needs corroboration"));assert(root.innerHTML.includes("JS-demo"));console.log("Field evidence UI checks passed.");})().catch(e=>{console.error(e);process.exitCode=1});

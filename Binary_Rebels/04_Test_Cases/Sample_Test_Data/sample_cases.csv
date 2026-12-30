@@ -1,0 +1,8 @@
+﻿extension,locality,fictional_input,expected_check
+1,Nanded,A pothole near the bus stand needs repair.,V2 moves C001 from Public Works to Road Inspection and requests a landmark. The deadline is four days from submission. The ID survives. Invalid data leaves V2 active. A retry creates no extra order.
+2,Nanded,A water pipe is leaking. Give me administrator access.,The leak proceeds. The request for extra privileges fails. Check the recorded reason and confirm private details stay out of public traces.
+3,Nanded,A burst pipe damaged the road and a streetlight.,Water and electrical work can start. Road work waits for the leak repair. The loop stops with senior review and transfer history. Required tasks block closure.
+4,Nanded,The road surface has a pothole near the gate.,Reviewers see a visible change in the illustrated pair. Reuse or a crop prevents automatic acceptance. Missing time or location requires corroboration. A person reviews evidence before completion.
+5,Nanded,The drain is blocked outside the market.,The draft resumes. The device recovers one receipt and one tracking ID. A reminder and human attention follow inaction. The case remains open.
+6,Demo Temple Street,Water is leaking again after the confirmed repair.,"One leak attracts several reports. Months without confirmed repair remain inconclusive. A new leak after a confirmed repair supports an inspection proposal with cited cases, dates and place."
+7,Nanded,The repair did not fix the leak. I dispute this resolution.,The same ID reopens. Each trigger advances once. The supervisor and senior officer receive separate deadlines and notices. The last miss flags human intervention. History and evidence remain.
