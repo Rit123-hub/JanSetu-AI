@@ -38,7 +38,7 @@ def history(db, ticket, events):
         moves = db.execute("SELECT from_dept,to_dept,outcome FROM task_transfers WHERE task=? ORDER BY seq",
                            (t["id"],)).fetchall()
         state[t["id"]] = [t["title"], moves[0]["from_dept"] if moves else t["department"], list(moves)]
-    hidden = db.execute("SELECT 1 FROM policy_runs WHERE ticket=? AND restricted=1 LIMIT 1", (ticket,)).fetchone()
+    hidden = db.execute("SELECT 1 FROM protected_policy_tickets WHERE ticket=? LIMIT 1", (ticket,)).fetchone()
     result = []
     for event in events:
         kind, _, task_id = event["note"].rpartition(" — ")
@@ -248,7 +248,7 @@ def _auto(db, ticket):
         return
     if db.execute("SELECT 1 FROM grievance_tasks WHERE ticket=? LIMIT 1", (ticket,)).fetchone():
         return
-    if db.execute("SELECT 1 FROM policy_runs WHERE ticket=? AND restricted=1 LIMIT 1", (ticket,)).fetchone():
+    if db.execute("SELECT 1 FROM protected_policy_tickets WHERE ticket=? LIMIT 1", (ticket,)).fetchone():
         return  # protected cases are planned by an officer
     # "No damage to the road" must not open a road task.
     text = re.sub(r"\bno damage\b[^.,;]*|\b(road|footpath|pavement) (is |was )?not (damaged|broken)", " ", row["complaint"].casefold())

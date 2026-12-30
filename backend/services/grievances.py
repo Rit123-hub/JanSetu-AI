@@ -35,7 +35,7 @@ def _view(db, ticket_id):
     from backend.services import tasks  # imported here: tasks imports this module
     return {**dict(row), "events": tasks.history(db, ticket_id, [dict(event) for event in events])}
 
-def _insert(db, data: Complaint, *, issue_code=False, verification_code=None):
+def _insert(db, data: Complaint, *, issue_code=False, verification_code=None, user_id=None):
     ticket_id = "JS-" + uuid4().hex
     complaint = input_guard.screen(data.complaint)
     locality = input_guard.screen(data.locality)
@@ -49,6 +49,8 @@ def _insert(db, data: Complaint, *, issue_code=False, verification_code=None):
     )
     security_audit.record(db, "citizen_report", set(complaint.reasons) | set(locality.reasons),
                           private=complaint.private or locality.private, ticket=ticket_id)
+    from backend.core import citizen_auth
+    citizen_auth.attach(db,ticket_id,user_id)
     result=_view(db,ticket_id)
     from backend.services import live_policy
     live_policy.set_context(db,result,getattr(data,"taluka",None),getattr(data,"answers",{}))
@@ -57,9 +59,9 @@ def _insert(db, data: Complaint, *, issue_code=False, verification_code=None):
         result["verification_code"]=issue_citizen_token(db,ticket_id,token=verification_code)
     return result
 
-def create(path: Path, data: Complaint, *, issue_code=False):
+def create(path: Path, data: Complaint, *, issue_code=False, user_id=None):
     with transaction(path, write=True) as db:
-        return _insert(db,data,issue_code=issue_code)
+        return _insert(db,data,issue_code=issue_code,user_id=user_id)
 
 def get(path: Path, ticket_id: str):
     with transaction(path) as db:
@@ -80,7 +82,7 @@ def decide(path: Path, ticket_id: str, data: Decision):
         raise ResolutionNoteRequired("Enter a resolution note")
     with transaction(path, write=True) as db:
         current = _view(db, ticket_id)
-        if db.execute("SELECT 1 FROM policy_runs WHERE ticket=? AND restricted=1 LIMIT 1",(ticket_id,)).fetchone():
+        if db.execute("SELECT 1 FROM protected_policy_tickets WHERE ticket=? LIMIT 1",(ticket_id,)).fetchone():
             raise RestrictedCase("Restricted case requires authorized human review.")
         from backend.services import accountability
         anchor=None
@@ -130,6 +132,12 @@ def decide(path: Path, ticket_id: str, data: Decision):
             (ticket_id, actor, f"{target} — {note}" if note else target, at),
         )
         if data.action=="reopen":
+            from backend.services import live_policy,datasets
+            from backend.services.memory import _policy_snapshot
+            prior,_=_policy_snapshot(db,ticket_id)
+            if prior and prior.policy_version!=live_policy.active_version(db):
+                live_policy._recheck(db,{"id":ticket_id,"locality":current["locality"],"status":target},
+                                     datasets.load_datasets(db=db),"Reopened case reassessed under active policy")
             accountability.on_dispute(db,ticket_id,anchor,note)
         return _view(db, ticket_id)
 

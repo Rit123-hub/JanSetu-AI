@@ -23,6 +23,9 @@ INVALID = ("duplicate_id","unknown_department","unknown_field","unsafe_closure")
 class UpdateError(Exception):
     pass
 
+class SwitchConflict(UpdateError):
+    pass
+
 def now():
     return datetime.now(timezone.utc).isoformat()
 
@@ -146,13 +149,79 @@ def dataset_from(snapshot, base):
         {(r["category_id"],r["taluka"]):r for r in snapshot["local_rules"]}, snapshot["extensions"]
     )
 
-def active_dataset(db, base):
-    row = db.execute("SELECT snapshot FROM policy_snapshots ORDER BY rowid DESC LIMIT 1").fetchone()
-    return dataset_from(json.loads(row["snapshot"]),base) if row else base
-
 def active_version(db):
-    row = db.execute("SELECT version FROM policy_snapshots ORDER BY rowid DESC LIMIT 1").fetchone()
-    return row["version"] if row else "V1"
+    row = db.execute("SELECT version FROM policy_active_state WHERE singleton=1").fetchone()
+    if not row:
+        raise datasets.DatasetError("Active policy state unavailable; initialize the database.")
+    return row["version"]
+
+def active_revision(db):
+    row=db.execute("SELECT revision FROM policy_active_state WHERE singleton=1").fetchone()
+    if not row:
+        raise datasets.DatasetError("Active policy state unavailable; initialize the database.")
+    return row["revision"]
+
+def _stored_snapshot(db, version):
+    row=db.execute("SELECT snapshot,digest FROM policy_snapshots WHERE version=?",(version,)).fetchone()
+    if not row:
+        raise UpdateError("Policy snapshot has not been imported and validated yet.")
+    try:
+        snapshot=json.loads(row["snapshot"])
+        digest=hashlib.sha256(_json(snapshot).encode()).hexdigest()
+        if snapshot["version"]!=version or digest!=row["digest"]:
+            raise ValueError("snapshot digest mismatch")
+        return snapshot
+    except (ValueError,KeyError,TypeError):
+        raise UpdateError("Stored policy snapshot failed integrity validation.") from None
+
+def _dataset_for(db,version,base):
+    if version=="V1":
+        return base
+    return dataset_from(_stored_snapshot(db,version),base)
+
+def active_dataset(db, base):
+    try:
+        return _dataset_for(db,active_version(db),base)
+    except (UpdateError,ValueError,KeyError,TypeError) as exc:
+        raise datasets.DatasetError("Active policy snapshot unavailable or invalid.") from None
+
+def available_versions(db):
+    imported={r["version"] for r in db.execute("SELECT version FROM policy_snapshots")}
+    return [v for v in VERSIONS if v=="V1" or v in imported]
+
+def _set_active(db,version):
+    db.execute("UPDATE policy_active_state SET version=?,revision=revision+1 WHERE singleton=1",(version,))
+
+def _preserve_protections(db,*snapshots):
+    """Retain both existing and newly effective protection without modifying closed cases."""
+    protected={}
+    for ds in snapshots:
+        for key,rule in ds.categories.items():
+            if rule.sensitive or rule.identity_hiding:
+                protected[key]=ds.version
+    if not protected:return
+    rows=db.execute("""SELECT ticket,payload FROM policy_runs p
+        WHERE rowid=(SELECT MAX(rowid) FROM policy_runs WHERE ticket=p.ticket)""").fetchall()
+    for row in rows:
+        p=PolicyDecision.model_validate_json(row["payload"])
+        category=p.category.category_id if p.category else p.retained_category_id
+        if category in protected:
+            db.execute("INSERT OR IGNORE INTO policy_retained_protections(ticket,policy_version) VALUES (?,?)",
+                       (row["ticket"],protected[category]))
+
+def _validate_switch_dataset(ds,base):
+    # V1 is the original validated master; V2+ must keep baseline IDs and protections.
+    if not set(base.categories).issubset(ds.categories) or not set(base.departments).issubset(ds.departments):
+        raise UpdateError("Snapshot must retain original category and department IDs.")
+    for key,rule in ds.categories.items():
+        if (key!=rule.category_id or rule.responsible_department_id not in ds.departments
+            or ds.departments[rule.responsible_department_id]["department_name"]!=rule.responsible_department
+            or ((rule.sensitive or rule.identity_hiding) and rule.auto_resolution_allowed)):
+            raise UpdateError("Snapshot contains an invalid category or unsafe protection rule.")
+    for row in ds.departments.values():
+        if datasets.field_bool(row["is_real_contact"]) or not row["mock_webhook_id"].startswith("MOCK-WEBHOOK-"):
+            raise UpdateError("Snapshot contains a non-demo department.")
+    return ds
 
 def context(db, ticket):
     row = db.execute("SELECT taluka,answers_json FROM ticket_policy_context WHERE ticket=?", (ticket["id"],)).fetchone()
@@ -214,16 +283,18 @@ def assess_decision(db, ticket, previous, ds, *, refresh=False, sticky=False):
     from backend.agents.policy_agent import threshold
     taluka, answers = context(db,ticket)
     stamp = db.execute("SELECT MIN(created) FROM events WHERE ticket=? AND note='Complaint submitted'", (ticket["id"],)).fetchone()[0]
-    cat = previous.category.category_id if previous and previous.category else None
+    cat = (previous.category.category_id if previous.category else previous.retained_category_id) if previous else None
     meta = effective(ds,cat,taluka,answers,stamp)
     rule = meta["rule"]
     restricted = bool(sticky or (previous and previous.restricted) or (rule and (rule.sensitive or rule.identity_hiding)))
-    if ds.version == "V1" and previous and not refresh:
+    if ds.version == "V1" and previous and previous.policy_version == "V1" and not refresh:
         return previous.model_copy(update={"due_at":meta["due_at"],"taluka":taluka})
     confidence = previous.confidence if previous else None
     codes=[]
     if restricted: codes.append("PROTECTED_REVIEW_REQUIRED")
-    if not rule: codes.append("UNKNOWN_CATEGORY")
+    if not rule:
+        codes.append("UNKNOWN_CATEGORY")
+        if cat: codes.append("CATEGORY_NOT_IN_ACTIVE_POLICY")
     if confidence is None or confidence < threshold(): codes.append("CLASSIFICATION_REVIEW_REQUIRED")
     if rule and not rule.auto_resolution_allowed: codes.append("MASTER_AUTOMATION_FORBIDDEN")
     if meta["local_review"]: codes.append("LOCAL_REVIEW_REQUIRED")
@@ -233,7 +304,7 @@ def assess_decision(db, ticket, previous, ds, *, refresh=False, sticky=False):
     return PolicyDecision(
         run_id="POL-"+uuid4().hex, ticket_id=ticket["id"], model=previous.model if previous else "deterministic-policy-gate",
         confidence=confidence, timestamp=now(), decision="Restricted human review" if restricted else "Eligible for automated workflow" if eligible else "Human review required",
-        category=rule, restricted=restricted, eligible=eligible, rule_codes=codes,
+        category=rule, retained_category_id=cat if cat and not rule else None, restricted=restricted, eligible=eligible, rule_codes=codes,
         reasoning="Current policy requires human review or missing information; no automatic closure." if not eligible else "Current policy permits routine review; separate officer authorization is required.",
         latency_ms=previous.latency_ms if previous and not refresh else 0, policy_version=ds.version, taluka=taluka,
         due_at=meta["due_at"],missing_fields=meta["missing_fields"],evidence_mode=meta["evidence_mode"],escalation_hours=meta["escalation_hours"]
@@ -244,10 +315,10 @@ def persist_decision(db, p):
     from backend.services import accountability
     accountability.sync_policy(db,p.ticket_id,p)
 
-def _recheck(db, ticket, ds, reason):
+def _recheck(db, ticket, ds, reason, *, force_review=False):
     row=db.execute("SELECT payload FROM policy_runs WHERE ticket=? ORDER BY rowid DESC LIMIT 1",(ticket["id"],)).fetchone()
     old=PolicyDecision.model_validate_json(row["payload"]) if row else None
-    sticky=bool(db.execute("SELECT 1 FROM policy_runs WHERE ticket=? AND restricted=1 LIMIT 1",(ticket["id"],)).fetchone())
+    sticky=bool(db.execute("SELECT 1 FROM protected_policy_tickets WHERE ticket=? LIMIT 1",(ticket["id"],)).fetchone())
     decision=assess_decision(db,ticket,old,ds,refresh=True,sticky=sticky)
     persist_decision(db,decision)
     # Never silently replay, dispatch or complete a stale mock action.
@@ -257,7 +328,7 @@ def _recheck(db, ticket, ds, reason):
         payload.update(state="cancelled",updated_at=now())
         db.execute("UPDATE work_orders SET state='cancelled',payload=? WHERE id=?",(_json(payload),order["id"]))
     changed=not old or (old.category!=decision.category or old.evidence_mode!=decision.evidence_mode or old.missing_fields!=decision.missing_fields or old.eligible!=decision.eligible)
-    if ticket["status"]=="Awaiting confirmation" and changed:
+    if ticket["status"]=="Awaiting confirmation" and (changed or force_review):
         db.execute("UPDATE tickets SET status='Reopened' WHERE id=?",(ticket["id"],))
         db.execute("INSERT INTO events(ticket,actor,note) VALUES (?,'AI_SYSTEM','Reopened — Updated policy requires fresh review before confirmation')",(ticket["id"],))
     db.execute("INSERT INTO events(ticket,actor,note) VALUES (?,'AI_SYSTEM',?)",(ticket["id"],reason + " — " + ds.version + "; original submission retained"))
@@ -270,7 +341,8 @@ def activate(path, version, invalid=None):
     try:
         snapshot=validate(version,invalid)
         digest=hashlib.sha256(_json(snapshot).encode()).hexdigest()
-        ds=dataset_from(snapshot,datasets._load_base())
+        base=datasets._load_base()
+        ds=dataset_from(snapshot,base)
         with transaction(path,write=True) as db:
             current=active_version(db)
             existing=db.execute("SELECT digest FROM policy_snapshots WHERE version=?",(version,)).fetchone()
@@ -280,7 +352,9 @@ def activate(path, version, invalid=None):
                 raise UpdateError("Policy version already activated or content differs")
             if VERSIONS.index(version)!=VERSIONS.index(current)+1:
                 raise UpdateError(f"Apply updates in order; {current} remains active")
+            _preserve_protections(db,_dataset_for(db,current,base),ds)
             db.execute("INSERT INTO policy_snapshots(version,digest,snapshot,activated_at) VALUES (?,?,?,?)",(version,digest,_json(snapshot),now()))
+            _set_active(db,version)
             tickets=db.execute("SELECT id,locality,status FROM tickets WHERE status!='Closed' ORDER BY rowid").fetchall()
             for ticket in tickets: _recheck(db,dict(ticket),ds,"Policy updated")
             _log(db,version,"activated",f"{len(tickets)} open cases re-evaluated")
@@ -291,6 +365,40 @@ def activate(path, version, invalid=None):
             _log(db,version,"rejected",message)
         raise UpdateError(message) from None
 
+def switch(path, version, expected_version, expected_revision, confirm):
+    """Re-select a previously imported immutable snapshot, atomically."""
+    if not confirm:
+        raise UpdateError("Explicit administrator confirmation required.")
+    if version not in VERSIONS:
+        raise UpdateError("Unsupported policy version.")
+    try:
+        base=datasets._load_base()
+        with transaction(path,write=True) as db:
+            current=active_version(db)
+            revision=active_revision(db)
+            # Revision prevents stale approval even after V4 -> V1 -> V4 (ABA).
+            if current!=expected_version or revision!=expected_revision:
+                raise SwitchConflict("Active policy changed. Refresh Policy rules and confirm again.")
+            if current==version:
+                return {"outcome":"unchanged","active_version":current,"updated_cases":0,"revision":revision}
+            source=_validate_switch_dataset(_dataset_for(db,current,base),base)
+            target=_validate_switch_dataset(_dataset_for(db,version,base),base)
+            _preserve_protections(db,source,target)
+            _set_active(db,version)
+            tickets=db.execute("SELECT id,locality,status FROM tickets WHERE status!='Closed' ORDER BY rowid").fetchall()
+            for ticket in tickets:
+                _recheck(db,dict(ticket),target,"Policy switched from "+current,force_review=True)
+            _log(db,version,"switched",f"{current} to {version}; {len(tickets)} open cases re-evaluated")
+            return {"outcome":"switched","active_version":version,"updated_cases":len(tickets),"revision":active_revision(db)}
+    except (UpdateError,datasets.DatasetError,ValueError,KeyError,TypeError,sqlite3.Error) as exc:
+        message=str(exc) if isinstance(exc,(UpdateError,datasets.DatasetError)) else "Snapshot or open-case re-evaluation failed; previous version retained"
+        with transaction(path,write=True) as db:
+            _log(db,version,"switch_rejected",message)
+        if isinstance(exc,SwitchConflict):
+            raise SwitchConflict(message) from None
+        raise UpdateError(message) from None
+
+
 def details(path, ticket_id, taluka, answers):
     with transaction(path,write=True) as db:
         ticket=db.execute("SELECT id,locality,status FROM tickets WHERE id=?",(ticket_id,)).fetchone()
@@ -299,7 +407,7 @@ def details(path, ticket_id, taluka, answers):
         ds=datasets.load_datasets(db=db)
         if set(answers)-set(ds.fields): raise UpdateError("Only active policy fields can be answered")
         # A protected case is handled through human review, not this public form.
-        if db.execute("SELECT 1 FROM policy_runs WHERE ticket=? AND restricted=1 LIMIT 1",(ticket_id,)).fetchone():
+        if db.execute("SELECT 1 FROM protected_policy_tickets WHERE ticket=? LIMIT 1",(ticket_id,)).fetchone():
             raise UpdateError("Protected case requires human review")
         before=context(db,dict(ticket))
         set_context(db,dict(ticket),taluka,answers)
@@ -318,5 +426,5 @@ def status(path):
             counts["missing_details"]+=bool(p.missing_fields)
             counts["human_review"]+=not p.eligible
             counts["overdue"]+=bool(p.due_at and datetime.fromisoformat(p.due_at)<datetime.now(timezone.utc))
-        return {"active_version":active_version(db),"talukas":list(TALUKAS),"open_cases":counts,
+        return {"active_version":active_version(db),"revision":active_revision(db),"available_versions":available_versions(db),"talukas":list(TALUKAS),"open_cases":counts,
                 "log":[dict(r) for r in db.execute("SELECT version,outcome,message,created FROM policy_update_log ORDER BY seq DESC LIMIT 30")]}

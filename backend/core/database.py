@@ -96,6 +96,25 @@ CREATE TABLE IF NOT EXISTS incident_events (
     payload TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS citizen_users (
+ id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+ full_name TEXT NOT NULL, email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+ phone TEXT NOT NULL DEFAULT '', password_hash TEXT NOT NULL,
+ role TEXT NOT NULL DEFAULT 'citizen' CHECK(role='citizen'),
+ is_active INTEGER NOT NULL DEFAULT 1 CHECK(is_active IN (0,1)),
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS citizen_sessions (
+ token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES citizen_users(id), expires REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS citizen_ticket_owners (
+ ticket TEXT PRIMARY KEY REFERENCES tickets(id), user_id TEXT NOT NULL REFERENCES citizen_users(id)
+);
+CREATE INDEX IF NOT EXISTS citizen_owners_user ON citizen_ticket_owners(user_id);
+CREATE TABLE IF NOT EXISTS citizen_auth_attempts (
+ kind TEXT NOT NULL, subject_hash TEXT NOT NULL, attempted_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS citizen_attempts_kind ON citizen_auth_attempts(kind,attempted_at);
 CREATE TABLE IF NOT EXISTS officer_sessions (
  token_hash TEXT PRIMARY KEY, expires REAL NOT NULL, password_tag TEXT NOT NULL
 );
@@ -112,6 +131,20 @@ CREATE UNIQUE INDEX IF NOT EXISTS active_workflow_idx ON workflow_runs(ticket) W
 CREATE TABLE IF NOT EXISTS policy_snapshots (
  version TEXT PRIMARY KEY, digest TEXT NOT NULL, snapshot TEXT NOT NULL, activated_at TEXT NOT NULL
 );
+-- Active version is independent of immutable snapshot import order.
+CREATE TABLE IF NOT EXISTS policy_active_state (
+ singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+ version TEXT NOT NULL CHECK(version IN ('V1','V2','V3','V4')),
+ revision INTEGER NOT NULL CHECK(revision>=0)
+);
+CREATE TABLE IF NOT EXISTS policy_retained_protections (
+ ticket TEXT PRIMARY KEY REFERENCES tickets(id),
+ policy_version TEXT NOT NULL,
+ retained_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE VIEW IF NOT EXISTS protected_policy_tickets AS
+ SELECT ticket FROM policy_runs WHERE restricted=1
+ UNION SELECT ticket FROM policy_retained_protections;
 CREATE TABLE IF NOT EXISTS policy_update_log (
  seq INTEGER PRIMARY KEY, version TEXT NOT NULL, outcome TEXT NOT NULL, message TEXT NOT NULL, created TEXT NOT NULL
 );
@@ -238,6 +271,9 @@ def initialize(path: Path):
     path.parent.mkdir(parents=True, exist_ok=True)
     with closing(connect(path)) as db, db:
         db.executescript(SCHEMA)
+        # Existing databases keep their last imported policy; do not reset to V1.
+        db.execute("""INSERT OR IGNORE INTO policy_active_state(singleton,version,revision)
+            VALUES (1,COALESCE((SELECT version FROM policy_snapshots ORDER BY rowid DESC LIMIT 1),'V1'),0)""")
         # A database from the first task build lacks the required flag.
         if "required" not in {r["name"] for r in db.execute("PRAGMA table_info(grievance_tasks)")}:
             db.execute("ALTER TABLE grievance_tasks ADD COLUMN required INTEGER NOT NULL DEFAULT 1")

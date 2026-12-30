@@ -10,7 +10,7 @@ def latest(path, ticket_id):
     return PolicyDecision.model_validate_json(row["payload"]) if row else None
 
 def protected_ids(db):
-    hidden={r["ticket"] for r in db.execute("SELECT DISTINCT ticket FROM policy_runs WHERE restricted=1")}
+    hidden={r["ticket"] for r in db.execute("SELECT ticket FROM protected_policy_tickets")}
     if live_policy.active_version(db)!="V1":
         try:
             ds=datasets.load_datasets(db=db)
@@ -19,7 +19,7 @@ def protected_ids(db):
         protected={k for k,v in ds.categories.items() if v.sensitive or v.identity_hiding}
         for row in db.execute("""SELECT ticket,payload FROM policy_runs p WHERE rowid=(SELECT MAX(rowid) FROM policy_runs WHERE ticket=p.ticket)"""):
             p=PolicyDecision.model_validate_json(row["payload"])
-            if p.category and p.category.category_id in protected:
+            if (p.category.category_id if p.category else p.retained_category_id) in protected:
                 hidden.add(row["ticket"])
     return hidden
 
@@ -34,7 +34,7 @@ def assess(path,ticket_id,consent=False):
     decision=policy_agent.evaluate(ticket,consent,is_restricted(path,ticket_id),dataset=ds,dataset_resolved=True)
     with transaction(path,write=True) as db:
         # Restriction persists even when another concurrent evaluation is slower.
-        protected=db.execute("SELECT 1 FROM policy_runs WHERE ticket=? AND restricted=1 LIMIT 1",(ticket_id,)).fetchone()
+        protected=db.execute("SELECT 1 FROM protected_policy_tickets WHERE ticket=? LIMIT 1",(ticket_id,)).fetchone()
         if protected and not decision.restricted:
             decision=decision.model_copy(update={
                 "restricted":True,"eligible":False,"decision":"Restricted human review",
@@ -72,6 +72,7 @@ def public_ticket(path,ticket):
     if protected:
         if view["policy"]:
             view["policy"]["taluka"]=None
+            view["policy"]["retained_category_id"]=None
             view["policy"]["missing_fields"]=[]
             view["policy"]["restricted"]=True
             view["policy"]["eligible"]=False
@@ -96,5 +97,6 @@ def audit_runs(path):
     for row in result:
         if row["ticket_id"] in hidden:
             row["taluka"]=None
+            row["retained_category_id"]=None
             row["missing_fields"]=[]
     return result

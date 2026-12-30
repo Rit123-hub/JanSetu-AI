@@ -2,8 +2,7 @@
 Similarity values are heuristics, not probabilities. Human confirmation is required.
 """
 from datetime import datetime, timezone
-import unicodedata
-from backend.agents import memory_agent as memory
+from backend.agents import locality_aliases, memory_agent as memory
 
 MODEL = memory.MODEL
 WINDOW_DAYS = 7
@@ -22,20 +21,16 @@ def parse_time(value):
 
 
 def tokens(value):
-    """Preserve multilingual letter/combining-mark tokens and normalize digits."""
-    normalized = unicodedata.normalize("NFKC", value).casefold()
-    chars = []
-    for ch in normalized:
-        kind = unicodedata.category(ch)[0]
-        if ch.isdecimal():
-            chars.append(str(unicodedata.decimal(ch)))
-        else:
-            chars.append(ch if kind in "LMN" else " ")
-    return set("".join(chars).split())
+    """Canonical public-locality tokens for known multilingual aliases."""
+    return locality_aliases.normalize(value)[0]
 
 
 def locality_similarity(a, b):
-    aa, bb = tokens(a), tokens(b)
+    aa, towns_a, areas_a = locality_aliases.normalize(a)
+    bb, towns_b, areas_b = locality_aliases.normalize(b)
+    # Explicitly conflicting known places cannot be rescued by shared words.
+    if (towns_a and towns_b and towns_a != towns_b) or (areas_a and areas_b and areas_a != areas_b):
+        return 0.
     if not aa or not bb:
         return 0.
     # Conflicting ward/street numbers mean text alone cannot establish a match.
@@ -49,8 +44,9 @@ def locality_similarity(a, b):
     return len(aa & bb) / len(aa | bb)
 
 
-def prefilter(source, candidates):
+def prefilter(source, candidates, *, diagnostics=None):
     shortlist = []
+    within_window = 0
     for candidate in candidates:
         if candidate["id"] == source["id"] or candidate["category_id"] != source["category_id"]:
             continue
@@ -58,10 +54,15 @@ def prefilter(source, candidates):
             gap = abs((parse_time(source["submitted_at"]) - parse_time(candidate["submitted_at"])).total_seconds()) / 3600
         except (ValueError, TypeError):
             continue
+        if gap > WINDOW_DAYS * 24:
+            continue
+        within_window += 1
         geo = locality_similarity(source["locality"], candidate["locality"])
-        if gap > WINDOW_DAYS * 24 or geo < LOCALITY_MIN:
+        if geo < LOCALITY_MIN:
             continue
         shortlist.append((candidate, geo, gap))
+    if diagnostics is not None:
+        diagnostics["within_window"] = within_window
     shortlist.sort(key=lambda t: (-t[1], t[2], t[0]["id"]))
     return shortlist
 

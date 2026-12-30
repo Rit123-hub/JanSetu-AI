@@ -19,7 +19,7 @@ class DuplicateRun(BaseModel):
     policy_run_id: str | None = None
     policy_confidence: float | None = None
     dataset_fingerprint: str | None = None
-    status: Literal["matches", "no_match", "blocked", "error"]
+    status: Literal["grouped", "matches", "no_match", "blocked", "error"]
     criteria: dict = Field(default_factory=dict)
     compared: int = Field(ge=0)
     prefiltered: int = Field(ge=0)
@@ -65,7 +65,8 @@ class GroupAction(BaseModel):
     event_id: str
     group_id: str
     action: Literal["created", "member_added", "dissolved"]
-    actor: Literal["Officer (simulated)"] = "Officer (simulated)"
+    actor: Literal["AI_SYSTEM","Officer (simulated)"] = "Officer (simulated)"
     timestamp: str
+    match_score: float | None = None
     source_run_id: str | None = None
     involved_ids: list[str] = Field(default_factory=list)

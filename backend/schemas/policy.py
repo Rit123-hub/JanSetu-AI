@@ -30,6 +30,7 @@ class PolicyDecision(BaseModel):
     timestamp: str
     decision: Literal["Eligible for automated workflow","Human review required","Restricted human review"]
     category: CategoryRule | None
+    retained_category_id: str | None = None
     restricted: bool
     eligible: bool
     rule_codes: list[str]

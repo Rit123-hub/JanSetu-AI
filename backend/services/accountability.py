@@ -122,7 +122,7 @@ def sync_policy(db, ticket, p=None, *, at=None, allow_closed=False):
     if p is None:
         p, hidden = _policy_snapshot(db,ticket)
     else:
-        hidden = bool(db.execute("SELECT 1 FROM policy_runs WHERE ticket=? AND restricted=1 LIMIT 1",(ticket,)).fetchone())
+        hidden = bool(db.execute("SELECT 1 FROM protected_policy_tickets WHERE ticket=? LIMIT 1",(ticket,)).fetchone())
     if hidden or (p and p.restricted):
         return None
     fields = _policy_fields(db,ticket,p)

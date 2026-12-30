@@ -23,6 +23,8 @@ from backend.api.duplicates import router as duplicate_router
 from backend.api.predictive import router as predictive_router
 from backend.api.actions import router as action_router
 from backend.api.auth import router as auth_router
+from backend.api.citizens import router as citizen_router
+from backend.core import citizen_auth
 from backend.api.workflows import router as workflow_router
 from backend.api.security_audit import router as security_router
 from backend.api.evidence import router as evidence_router
@@ -46,6 +48,19 @@ def create_app(database:Path|None=None,*,enforce_auth=True,monitor_enabled=None)
     @asynccontextmanager
     async def lifespan(app):
         initialize(db)
+        # The ordinary local server prepares all policy model caches before serving
+        # requests. Explicit test/embedded DBs opt in via the preparation CLI.
+        if database is None:
+            try:
+                from backend.agents import predictive_agent
+                result=await asyncio.to_thread(predictive_agent.prepare_all,db)
+                for model in result["models"]:
+                    if model["ready"]:
+                        LOG.info("SLA model %s ready (%s)",model["policy_version"],model["action"])
+                    else:
+                        LOG.warning("SLA model %s unavailable: %s",model["policy_version"],model["message"])
+            except Exception as exc:
+                LOG.warning("SLA model preparation failed: %s; deadline monitoring remains available",type(exc).__name__)
         stop=asyncio.Event()
         async def worker():
             while not stop.is_set():
@@ -102,6 +117,11 @@ def create_app(database:Path|None=None,*,enforce_auth=True,monitor_enabled=None)
                     origin=request.headers.get("origin")
                     if (origin and origin!=str(request.base_url).rstrip("/")) or request.headers.get("sec-fetch-site")=="cross-site":
                         return JSONResponse({"detail":"Cross-origin request not allowed."},status_code=403,headers={"Cache-Control":"no-store"})
+                expected=request.headers.get("X-JanSetu-Citizen")
+                if expected is not None:
+                    account=await asyncio.to_thread(citizen_auth.active,request)
+                    if not account or account["id"]!=expected:
+                        return JSONResponse({"detail":"Citizen session changed or expired. Sign in to the original account again."},status_code=401,headers={"Cache-Control":"no-store"})
                 if not security.public_route(request.method,path):
                     if not await asyncio.to_thread(security.active_session,request):
                         if request.method not in ("GET","HEAD","OPTIONS"):
@@ -119,7 +139,7 @@ def create_app(database:Path|None=None,*,enforce_auth=True,monitor_enabled=None)
         # Avoid reflecting passwords, verification codes, recordings or complaints.
         return JSONResponse({"detail":"Invalid request. Check the required fields and formats."},status_code=422)
 
-    for r in (router,intake_router,policy_router,memory_router,duplicate_router,predictive_router,action_router,auth_router,workflow_router,security_router,evidence_router,followup_router,notification_router,task_router,hotspot_router,accountability_router):
+    for r in (router,intake_router,policy_router,memory_router,duplicate_router,predictive_router,action_router,auth_router,citizen_router,workflow_router,security_router,evidence_router,followup_router,notification_router,task_router,hotspot_router,accountability_router):
         app.include_router(r)
 
     @app.get("/",include_in_schema=False)

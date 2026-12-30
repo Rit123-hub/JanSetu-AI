@@ -37,7 +37,7 @@ def require_officer(request: Request):
         security_audit.add(request.app.state.database,"authorization_denied",("officer_auth_required",))
         raise HTTPException(401,"Officer sign-in required.")
 
-def login(path, supplied, source):
+def login(path, supplied, source, *, username="admin"):
     configured = password()
     if not configured:
         raise HTTPException(503,"Set JANSETU_OFFICER_PASSWORD (at least 12 characters) in the server terminal and restart.")
@@ -47,7 +47,7 @@ def login(path, supplied, source):
         # Global bound limits guessing in this single-officer local demo.
         if db.execute("SELECT COUNT(*) FROM login_attempts").fetchone()[0]>=10:
             return None,"rate"
-        if not hmac.compare_digest(digest(supplied),digest(configured)):
+        if not (hmac.compare_digest(digest(supplied),digest(configured)) and hmac.compare_digest(digest(username.strip().lower()),digest(os.getenv("JANSETU_OFFICER_USERNAME","admin").strip().lower()))):
             db.execute("INSERT INTO login_attempts(attempted_at) VALUES (?)",(now,))
             return None,"invalid"
         token=secrets.token_urlsafe(32)
@@ -67,9 +67,33 @@ def issue_citizen_token(db,ticket_id,*,token=None):
     db.execute("INSERT INTO citizen_capabilities(ticket,token_hash) VALUES (?,?)",(ticket_id,digest(token)))
     return token
 
+def require_tracking(request,ticket_id):
+    """Account-owned records are never public, even to someone holding the tracking ID."""
+    if not request.app.state.enforce_auth or active_session(request):
+        return False
+    from backend.core import citizen_auth
+    with transaction(request.app.state.database) as db:
+        user_id=citizen_auth.owner(db,ticket_id)
+    account=citizen_auth.active(request)
+    if user_id:
+        if not account or account["id"]!=user_id:
+            raise HTTPException(404,"Tracking ID not found")
+        return True
+    if not RANDOM_TICKET.fullmatch(ticket_id):
+        raise HTTPException(404,"Tracking ID not found")
+    return False
+
 def verify_citizen(request,ticket_id,token):
     if not request.app.state.enforce_auth:return
     from backend.services import security_audit
+    from backend.core import citizen_auth
+    with transaction(request.app.state.database) as db:
+        user_id=citizen_auth.owner(db,ticket_id)
+    if user_id:
+        account=citizen_auth.active(request)
+        if account and account["id"]==user_id and not active_session(request):
+            return
+        raise HTTPException(403,"The citizen account that owns this grievance must sign in.")
     if not TOKEN.fullmatch(token or ""):
         security_audit.add(request.app.state.database,"authorization_denied",("citizen_verification_required",))
         raise HTTPException(403,"Citizen verification code required. Use the code provided when registering the grievance.")
@@ -81,7 +105,10 @@ def verify_citizen(request,ticket_id,token):
 
 def public_route(method,path):
     # Explicit allowlist; any new API is protected unless deliberately added.
-    if (method,path) in {("GET","/api/auth/status"),("POST","/api/auth/login"),("POST","/api/auth/logout"),
+    if (method,path) in {("GET","/api/citizen/auth/status"),("POST","/api/citizen/auth/register"),
+        ("POST","/api/citizen/auth/login"),("POST","/api/citizen/auth/logout"),
+        ("GET","/api/citizen/tickets"),("POST","/api/citizen/claim"),
+        ("GET","/api/auth/status"),("POST","/api/auth/login"),("POST","/api/auth/logout"),
         ("GET","/api/policy/intake-schema"),("GET","/api/intake/status"),("GET","/api/notifications/config"),("POST","/api/intake/preview"),("POST","/api/intake/chat"),
         ("POST","/api/intake/transcribe"),("POST","/api/tickets")}:
         return True

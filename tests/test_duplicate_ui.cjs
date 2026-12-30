@@ -46,5 +46,8 @@ nodes.toast=el();
  vm.runInContext('api=fakeAPI;page="duplicates"',ctx);await vm.runInContext('renderDuplicates()',ctx);
  assert(root.innerHTML.includes("Confirmed incident groups"));
  assert(root.innerHTML.includes("JS-target"));assert(root.innerHTML.includes("Dissolve mistaken group"));
+ ctx.scan.run.status="grouped";ctx.scan.run.decision="Automatically grouped at score 0.9620.";ctx.scan.candidates=[];
+ const grouped=vm.runInContext("renderDuplicateResult(scan)",ctx);
+ assert(grouped.includes("Automatically grouped"));assert(!grouped.includes("confirmDuplicate"));
  console.log("Duplicate UI mock checks passed: gated scan, escaped candidate, explicit confirmation, persistent group page.");
 })().catch(e=>{console.error(e);process.exitCode=1});

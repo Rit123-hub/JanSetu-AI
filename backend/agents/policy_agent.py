@@ -109,4 +109,4 @@ def evaluate(ticket, consent, previous_restricted=False, *, dataset=None, datase
         confidence=classification.confidence if classification else None,
         timestamp=datetime.now(timezone.utc).isoformat(),decision=decision,category=rule,
         restricted=restricted,eligible=eligible,rule_codes=codes,reasoning=" ".join(messages[c] for c in codes),
-        latency_ms=int((time.monotonic()-start)*1000))
+        latency_ms=int((time.monotonic()-start)*1000),policy_version=dataset.version if dataset else "V1")

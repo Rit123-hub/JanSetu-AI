@@ -35,7 +35,7 @@ def status(path):
 
 def _policy_snapshot(db, ticket_id):
     row = db.execute("SELECT payload FROM policy_runs WHERE ticket=? ORDER BY rowid DESC LIMIT 1", (ticket_id,)).fetchone()
-    restricted = db.execute("SELECT 1 FROM policy_runs WHERE ticket=? AND restricted=1 LIMIT 1", (ticket_id,)).fetchone()
+    restricted = db.execute("SELECT 1 FROM protected_policy_tickets WHERE ticket=? LIMIT 1", (ticket_id,)).fetchone()
     p = PolicyDecision.model_validate_json(row["payload"]) if row else None
     return p, bool(restricted)
 
@@ -178,7 +178,7 @@ def run(path, ticket_id, generate=False):
 
 def audit_runs(path):
     with transaction(path) as db:
-        hidden = {r[0] for r in db.execute("SELECT DISTINCT ticket FROM policy_runs WHERE restricted=1")}
+        hidden = {r[0] for r in db.execute("SELECT ticket FROM protected_policy_tickets")}
         rows = db.execute("SELECT payload FROM memory_runs ORDER BY rowid DESC LIMIT 100").fetchall()
     runs = [MemoryRun.model_validate_json(r["payload"]) for r in rows]
     return [r.model_copy(update={"matches": []}) if r.ticket_id in hidden else r for r in runs]

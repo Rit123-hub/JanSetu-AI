@@ -9,6 +9,7 @@ import hashlib
 import json
 import math
 import os
+import sqlite3
 from pathlib import Path
 import tempfile
 from backend.services import datasets
@@ -34,6 +35,12 @@ def fingerprint(ds):
     raw=json.dumps({"version":VERSION,"master":{k:v.model_dump(mode="json") for k,v in ds.categories.items()},
                     "history":ds.history},ensure_ascii=False,sort_keys=True,separators=(",",":"))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def cached_artifact_path(ds):
+    """One immutable model identity per training-input fingerprint, not active version."""
+    legacy=artifact_path()
+    return legacy.parent / (legacy.stem + ".by-policy") / (fingerprint(ds) + ".json")
 
 
 def feature_names(ds):
@@ -123,9 +130,15 @@ def train(ds=None,path=None):
                             "completed_usable":len(rows),"train":len(training),"test":len(testing),
                             "purged":len(rows)-len(training)-len(testing),"cutoff":cutoff.isoformat(),
                             "train_breaches":sum(z),"test_breaches":sum(zt),"metrics":metrics}}
-    path.parent.mkdir(parents=True,exist_ok=True)
+    _save_artifact(artifact,path)
+    return artifact
+
+
+def _save_artifact(artifact,path):
+    path=Path(path)
     tmp=None
     try:
+        path.parent.mkdir(parents=True,exist_ok=True)
         with tempfile.NamedTemporaryFile(mode="w",encoding="utf-8",dir=path.parent,suffix=".json",delete=False) as f:
             tmp=Path(f.name);json.dump(artifact,f,indent=2,allow_nan=False)
         os.replace(tmp,path)
@@ -133,18 +146,31 @@ def train(ds=None,path=None):
         raise PredictionUnavailable("Could not save the predictive model.") from None
     finally:
         if tmp is not None:tmp.unlink(missing_ok=True)
-    return artifact
 
 
 def load(ds,path=None):
-    path=Path(path) if path is not None else artifact_path()
+    # Explicit paths keep the original strict behavior (tests and custom tools).
+    if path is not None:
+        return _load_path(ds,Path(path))
+    cached=cached_artifact_path(ds)
+    if cached.is_file():
+        try:
+            return _load_path(ds,cached)
+        except PredictionUnavailable as error:
+            # A valid legacy file is acceptable; never use a mismatched model.
+            try:return _load_path(ds,artifact_path())
+            except PredictionUnavailable:raise error from None
+    return _load_path(ds,artifact_path())
+
+
+def _load_path(ds,path):
     if not path.is_file():
-        raise PredictionUnavailable("Model not trained. Run python -m backend.agents.predictive_agent train")
+        raise PredictionUnavailable("Model not trained. Restart JanSetu or run predictive_agent prepare-all for the intended database.")
     try:
         if path.stat().st_size>1_000_000:raise ValueError("oversized")
         a=json.loads(path.read_text(encoding="utf-8"))
         if a["version"]!=VERSION or a["model"]!=MODEL or a["fingerprint"]!=fingerprint(ds) or a["features"]!=feature_names(ds):
-            raise PredictionUnavailable("Predictive model is stale. Retrain against the current dataset and master.")
+            raise PredictionUnavailable("Predictive model is stale. Restart JanSetu or prepare models for the current dataset and master.")
         for key in ("regression","classifier"):
             b=a[key]
             if len(b["weights"])!=len(a["features"]) or not all(type(v) in (int,float) and math.isfinite(v) for v in [b["intercept"],*b["weights"]]):
@@ -160,6 +186,66 @@ def load(ds,path=None):
         return a
     except (OSError,ValueError,KeyError,TypeError,AttributeError):
         raise PredictionUnavailable("Predictive model file is invalid. Retrain locally.") from None
+
+
+def ensure_cached(ds):
+    """Repair missing/invalid cache files; retain valid models and training timestamps."""
+    path=cached_artifact_path(ds)
+    try:
+        return _load_path(ds,path),"reused"
+    except PredictionUnavailable:
+        pass
+    try:
+        legacy=_load_path(ds,artifact_path())
+    except PredictionUnavailable:
+        legacy=None
+    if legacy is not None:
+        _save_artifact(legacy,path)
+        return _load_path(ds,path),"migrated"
+    train(ds,path)
+    return _load_path(ds,path),"trained"
+
+
+def prepare_all(database):
+    """Prepare V1 through V4 without activating a policy or reading citizen records.
+
+    Stored validated snapshots take precedence; not-yet-imported bundled snapshots
+    are validated in memory to make the normal forward upgrade ready too.
+    All training and file writes occur after the DB read connection is closed.
+    """
+    from backend.core.database import transaction
+    from backend.services import live_policy
+    database=Path(database)
+    if not database.is_file():
+        raise PredictionUnavailable("Database not found; start JanSetu with the intended database first.")
+    base=datasets.load_datasets()
+    prepared={}; failures={}
+    with transaction(database) as db:
+        imported=set(live_policy.available_versions(db))
+        current=live_policy.active_version(db)
+        for version in live_policy.VERSIONS:
+            try:
+                if version in imported:
+                    ds=live_policy._dataset_for(db,version,base)
+                else:
+                    ds=live_policy.dataset_from(live_policy.validate(version),base)
+                prepared[version]=live_policy._validate_switch_dataset(ds,base)
+            except (live_policy.UpdateError,datasets.DatasetError,ValueError,TypeError,KeyError):
+                failures[version]="Policy snapshot cannot be validated; no model prepared."
+    results=[]
+    for version in live_policy.VERSIONS:
+        if version in failures:
+            results.append({"policy_version":version,"ready":False,"message":failures[version]})
+            continue
+        try:
+            artifact,action=ensure_cached(prepared[version])
+            results.append({"policy_version":version,"ready":True,"action":action,
+                            "trained_at":artifact["trained_at"],"fingerprint":artifact["fingerprint"]})
+        except PredictionUnavailable as exc:
+            results.append({"policy_version":version,"ready":False,"message":str(exc)})
+        except (OSError,ValueError,RuntimeError,ArithmeticError):
+            results.append({"policy_version":version,"ready":False,"message":"Local model preparation failed; deadline monitoring remains available."})
+    return {"active_version":current,"ready":all(r["ready"] for r in results),"models":results}
 
 
 def predict(a,rule):
@@ -178,14 +264,35 @@ def predict(a,rule):
 
 def main():
     p=argparse.ArgumentParser(description="Train or inspect the local synthetic SLA prediction model")
-    p.add_argument("command",choices=["train","status"]);args=p.parse_args()
+    p.add_argument("command",choices=["train","status","prepare-all"])
+    p.add_argument("--database",type=Path,help="Use the active policy from an existing, initialized JanSetu SQLite database")
+    args=p.parse_args()
     try:
-        ds=datasets.load_datasets()
-        a=train(ds) if args.command=="train" else load(ds)
-        print(json.dumps({"ready":True,"model":a["model"],"trained_at":a["trained_at"],
+        if args.command=="prepare-all":
+            database=args.database or Path(os.environ.get("JANSETU_DB",Path(__file__).resolve().parents[2]/"data"/"jansetu.db"))
+            result=prepare_all(database)
+            print(json.dumps(result,ensure_ascii=False,indent=2))
+            if not result["ready"]:p.exit(1,"One or more policy models are unavailable; see results above.\n")
+            return
+        if args.database is not None:
+            if not args.database.is_file():
+                raise PredictionUnavailable("Database not found; start JanSetu with the intended database first.")
+            ds=datasets.load_datasets(path=args.database)
+        else:
+            ds=datasets.load_datasets()
+        if args.command=="train":
+            # Preserve the legacy CLI output for existing integrations, but refresh
+            # the selected fingerprint too so manual training is never shadowed.
+            a=train(ds)
+            _save_artifact(a,cached_artifact_path(ds))
+        else:
+            a=load(ds)
+        print(json.dumps({"ready":True,"model":a["model"],"policy_version":ds.version,"trained_at":a["trained_at"],
                           "evaluation":a["evaluation"]},ensure_ascii=False,indent=2))
     except (datasets.DatasetError,PredictionUnavailable) as exc:
         p.exit(1,str(exc)+"\n")
+    except sqlite3.Error:
+        p.exit(1,"Could not read the initialized policy database; start JanSetu and verify the database path.\n")
 
 
 if __name__=="__main__":
