@@ -2,12 +2,13 @@
 import hashlib
 import hmac
 import json
+import logging
 import re
 import time
 from uuid import uuid4
 
 from backend.core.database import transaction
-from backend.services import grievances, policy
+from backend.services import grievances, policy, tasks
 from backend.workflows import orchestrator
 
 KEY = re.compile(r"^[a-f0-9]{64}$")
@@ -60,6 +61,11 @@ def register(path,data,key,*,issue_code,worker_enabled):
             # Recover safely if the response/worker was interrupted after policy or queue persistence.
             if policy.latest(path,ticket_id) is None:
                 policy.assess(path,ticket_id,data.policy_consent)
+            # Extension 03: the plan transaction is idempotent; retries cannot duplicate tasks.
+            try:
+                tasks.auto_plan(path,ticket_id)
+            except Exception as exc:
+                logging.getLogger("jansetu.tasks").warning("Task planning failed: %s",type(exc).__name__)
             if worker_enabled:
                 orchestrator.enqueue(path,ticket_id,source="citizen_submission",once=True)
             with transaction(path,write=True) as db:

@@ -32,7 +32,8 @@ def _view(db, ticket_id):
         "SELECT actor,note,created FROM events WHERE ticket=? ORDER BY seq",
         (ticket_id,),
     )
-    return {**dict(row), "events": [dict(event) for event in events]}
+    from backend.services import tasks  # imported here: tasks imports this module
+    return {**dict(row), "events": tasks.history(db, ticket_id, [dict(event) for event in events])}
 
 def _insert(db, data: Complaint, *, issue_code=False, verification_code=None):
     ticket_id = "JS-" + uuid4().hex
@@ -105,6 +106,8 @@ def decide(path: Path, ticket_id: str, data: Decision):
                         raise RestrictedCase("Current policy approval required to confirm a mock resolution.")
                 except datasets.DatasetError:
                     raise RestrictedCase("Category master unavailable; cannot confirm mock resolution.") from None
+        if data.action in ("resolve","confirm") and db.execute("SELECT 1 FROM grievance_tasks WHERE ticket=? AND required=1 AND status!='completed' LIMIT 1",(ticket_id,)).fetchone():
+            raise InvalidTransition("Complete all department tasks before this grievance can be resolved or closed.")
         if current["status"] not in allowed:
             raise InvalidTransition("This action is unavailable for the current status")
         db.execute("UPDATE tickets SET status=? WHERE id=?", (target, ticket_id))

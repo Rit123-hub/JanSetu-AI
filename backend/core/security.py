@@ -85,6 +85,6 @@ def public_route(method,path):
         ("GET","/api/policy/intake-schema"),("GET","/api/intake/status"),("GET","/api/notifications/config"),("POST","/api/intake/preview"),("POST","/api/intake/chat"),
         ("POST","/api/intake/transcribe"),("POST","/api/tickets")}:
         return True
-    if method=="GET" and re.fullmatch(r"/api/tickets/[^/]+(?:/progress)?",path):return True
+    if method=="GET" and re.fullmatch(r"/api/tickets/[^/]+(?:/(?:progress|department-tasks))?",path):return True
     if method=="POST" and re.fullmatch(r"/api/tickets/[^/]+/(?:decisions|policy-details|notification-preferences)",path):return True
     return False

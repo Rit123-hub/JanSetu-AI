@@ -26,6 +26,9 @@ from backend.api.workflows import router as workflow_router
 from backend.api.security_audit import router as security_router
 from backend.api.evidence import router as evidence_router
 from backend.api.followups import router as followup_router, citizen_router as notification_router
+
+from backend.api.tasks import router as task_router
+from backend.api.hotspots import router as hotspot_router
 from backend.services import security_audit
 from backend.core.database import initialize, transaction
 from backend.core import security
@@ -114,7 +117,7 @@ def create_app(database:Path|None=None,*,enforce_auth=True,monitor_enabled=None)
         # Avoid reflecting passwords, verification codes, recordings or complaints.
         return JSONResponse({"detail":"Invalid request. Check the required fields and formats."},status_code=422)
 
-    for r in (router,intake_router,policy_router,memory_router,duplicate_router,predictive_router,action_router,auth_router,workflow_router,security_router,evidence_router,followup_router,notification_router):
+    for r in (router,intake_router,policy_router,memory_router,duplicate_router,predictive_router,action_router,auth_router,workflow_router,security_router,evidence_router,followup_router,notification_router,task_router,hotspot_router):
         app.include_router(r)
 
     @app.get("/",include_in_schema=False)
@@ -122,6 +125,9 @@ def create_app(database:Path|None=None,*,enforce_auth=True,monitor_enabled=None)
 
     @app.get("/sw.js",include_in_schema=False)
     def offline_shell():return FileResponse(ROOT / "frontend" / "sw.js",media_type="application/javascript",headers={"Cache-Control":"no-cache"})
+
+    @app.get("/hotspots.js",include_in_schema=False)
+    def hotspot_script():return FileResponse(ROOT/"frontend"/"hotspots.js",media_type="text/javascript")
 
     @app.get("/health",tags=["Health"])
     def health():

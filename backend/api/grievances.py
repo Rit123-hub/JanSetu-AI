@@ -1,3 +1,5 @@
+import logging
+from backend.services import tasks
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from backend.schemas.grievance import Complaint, Decision, QueueItem, Ticket, TicketSubmission
@@ -27,6 +29,8 @@ def create(data: TicketSubmission, request: Request, response: Response):
     try: ticket=grievances.create(path, data,issue_code=request.app.state.enforce_auth)
     except live_policy.UpdateError as exc: raise HTTPException(422,str(exc)) from None
     policy.assess(path,ticket["id"],data.policy_consent)
+    try:tasks.auto_plan(path,ticket["id"])
+    except Exception as exc:logging.getLogger("jansetu.tasks").warning("Task planning failed: %s",type(exc).__name__)
     if request.app.state.worker_enabled:
         try:orchestrator.enqueue(path,ticket["id"],source="citizen_submission")
         except orchestrator.Conflict:pass
@@ -108,6 +112,18 @@ def progress(ticket_id:str,request:Request):
         }.get(r["state"],"Waiting for review.")}
     except grievances.MissingTicket:raise HTTPException(404,"Tracking ID not found") from None
 
+
+@router.get("/tickets/{ticket_id}/department-tasks")
+def department_tasks(ticket_id:str,request:Request):
+    """Citizen-safe task list: no owners, notes or transfer history."""
+    path=request.app.state.database
+    if request.app.state.enforce_auth and not security.active_session(request) and not security.RANDOM_TICKET.fullmatch(ticket_id):
+        raise HTTPException(404,"Tracking ID not found")
+    try:
+        if policy.is_restricted(path,ticket_id):return {"tasks":[]}
+        found=tasks.view(path,ticket_id)["tasks"]
+    except grievances.MissingTicket:raise HTTPException(404,"Tracking ID not found") from None
+    return {"tasks":[{k:t[k] for k in ("title","department","state","deadline","waiting_on")} for t in found]}
 
 class PolicyDetails(BaseModel):
     model_config=ConfigDict(extra="forbid")

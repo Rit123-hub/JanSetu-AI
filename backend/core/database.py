@@ -182,6 +182,26 @@ CREATE TABLE IF NOT EXISTS notification_deliveries (
  FOREIGN KEY(followup_id,event_type) REFERENCES citizen_reminders(followup_id,event_type)
 );
 CREATE INDEX IF NOT EXISTS notification_pending_idx ON notification_deliveries(state,created_at);
+CREATE TABLE IF NOT EXISTS grievance_tasks (
+ id TEXT PRIMARY KEY, ticket TEXT NOT NULL REFERENCES tickets(id),
+ title TEXT NOT NULL, department TEXT NOT NULL, owner TEXT NOT NULL, deadline TEXT NOT NULL,
+ status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open','in_progress','completed')),
+ escalated INTEGER NOT NULL DEFAULT 0, progress INTEGER NOT NULL DEFAULT 0, last_note TEXT NOT NULL DEFAULT '', required INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS task_dependencies (
+ task TEXT NOT NULL REFERENCES grievance_tasks(id), depends_on TEXT NOT NULL REFERENCES grievance_tasks(id),
+ PRIMARY KEY(task,depends_on)
+);
+CREATE TABLE IF NOT EXISTS task_transfers (
+ seq INTEGER PRIMARY KEY, task TEXT NOT NULL REFERENCES grievance_tasks(id),
+ from_dept TEXT NOT NULL, to_dept TEXT NOT NULL, from_owner TEXT NOT NULL, to_owner TEXT NOT NULL,
+ reason TEXT NOT NULL, progress_mark INTEGER NOT NULL, outcome TEXT NOT NULL,
+ created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS hotspot_reviews (
+ key TEXT NOT NULL, signature TEXT NOT NULL, decision TEXT NOT NULL, note TEXT NOT NULL, proposal TEXT NOT NULL,
+ created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(key,signature)
+);
 CREATE TABLE IF NOT EXISTS monitor_cycles (
  id TEXT PRIMARY KEY, created TEXT NOT NULL, payload TEXT NOT NULL
 );
@@ -197,6 +217,9 @@ def initialize(path: Path):
     path.parent.mkdir(parents=True, exist_ok=True)
     with closing(connect(path)) as db, db:
         db.executescript(SCHEMA)
+        # A database from the first task build lacks the required flag.
+        if "required" not in {r["name"] for r in db.execute("PRAGMA table_info(grievance_tasks)")}:
+            db.execute("ALTER TABLE grievance_tasks ADD COLUMN required INTEGER NOT NULL DEFAULT 1")
 
 @contextmanager
 def transaction(path: Path, *, write=False):
