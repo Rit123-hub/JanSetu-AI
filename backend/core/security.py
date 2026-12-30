@@ -62,8 +62,8 @@ def logout(path,token):
         with transaction(path,write=True) as db:
             db.execute("DELETE FROM officer_sessions WHERE token_hash=?",(digest(token),))
 
-def issue_citizen_token(db,ticket_id):
-    token=secrets.token_urlsafe(32)
+def issue_citizen_token(db,ticket_id,*,token=None):
+    token=token or secrets.token_urlsafe(32)
     db.execute("INSERT INTO citizen_capabilities(ticket,token_hash) VALUES (?,?)",(ticket_id,digest(token)))
     return token
 
@@ -82,9 +82,9 @@ def verify_citizen(request,ticket_id,token):
 def public_route(method,path):
     # Explicit allowlist; any new API is protected unless deliberately added.
     if (method,path) in {("GET","/api/auth/status"),("POST","/api/auth/login"),("POST","/api/auth/logout"),
-        ("GET","/api/policy/intake-schema"),("GET","/api/intake/status"),("POST","/api/intake/preview"),("POST","/api/intake/chat"),
+        ("GET","/api/policy/intake-schema"),("GET","/api/intake/status"),("GET","/api/notifications/config"),("POST","/api/intake/preview"),("POST","/api/intake/chat"),
         ("POST","/api/intake/transcribe"),("POST","/api/tickets")}:
         return True
-    if method=="GET" and re.fullmatch(r"/api/tickets/[^/]+(?:/progress)?",path):return True
-    if method=="POST" and re.fullmatch(r"/api/tickets/[^/]+/(?:decisions|policy-details)",path):return True
+    if method=="GET" and re.fullmatch(r"/api/tickets/[^/]+(?:/(?:progress|department-tasks))?",path):return True
+    if method=="POST" and re.fullmatch(r"/api/tickets/[^/]+/(?:decisions|policy-details|notification-preferences)",path):return True
     return False

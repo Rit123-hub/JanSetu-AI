@@ -25,6 +25,8 @@ from backend.api.auth import router as auth_router
 from backend.api.workflows import router as workflow_router
 from backend.api.security_audit import router as security_router
 from backend.api.evidence import router as evidence_router
+from backend.api.followups import router as followup_router, citizen_router as notification_router
+
 from backend.api.tasks import router as task_router
 from backend.api.hotspots import router as hotspot_router
 from backend.services import security_audit
@@ -55,13 +57,28 @@ def create_app(database:Path|None=None,*,enforce_auth=True,monitor_enabled=None)
                 except Exception as exc:LOG.warning("SLA monitor check failed: %s",type(exc).__name__)
                 try:await asyncio.wait_for(stop.wait(),timeout=monitor.interval())
                 except asyncio.TimeoutError:pass
+        async def reply_worker():
+            from backend.services import followups
+            while not stop.is_set():
+                try:await asyncio.to_thread(followups.cycle,db)
+                except Exception as exc:LOG.warning("Citizen reply monitor failed: %s",type(exc).__name__)
+                interval=min(5,followups.settings()["urgent_seconds"])
+                try:await asyncio.wait_for(stop.wait(),timeout=interval)
+                except asyncio.TimeoutError:pass
+        async def delivery_worker():
+            from backend.services import notifications
+            while not stop.is_set():
+                try:await asyncio.to_thread(notifications.dispatch,db)
+                except Exception as exc:LOG.warning("Notification dispatch check failed: %s",type(exc).__name__)
+                try:await asyncio.wait_for(stop.wait(),timeout=3)
+                except asyncio.TimeoutError:pass
         async def exporter():
             while not stop.is_set():
                 try:await asyncio.to_thread(langfuse.export_next,db)
                 except Exception as exc:LOG.warning("Trace export check failed: %s",type(exc).__name__)
                 try:await asyncio.wait_for(stop.wait(),timeout=5)
                 except asyncio.TimeoutError:pass
-        tasks=[asyncio.create_task(f()) for f in (worker,monitor_worker,exporter)] if enabled else []
+        tasks=[asyncio.create_task(f()) for f in (worker,monitor_worker,reply_worker,exporter,delivery_worker)] if enabled else []
         try:yield
         finally:
             stop.set()
@@ -100,11 +117,14 @@ def create_app(database:Path|None=None,*,enforce_auth=True,monitor_enabled=None)
         # Avoid reflecting passwords, verification codes, recordings or complaints.
         return JSONResponse({"detail":"Invalid request. Check the required fields and formats."},status_code=422)
 
-    for r in (router,intake_router,policy_router,memory_router,duplicate_router,predictive_router,action_router,auth_router,workflow_router,security_router,evidence_router,task_router,hotspot_router):
+    for r in (router,intake_router,policy_router,memory_router,duplicate_router,predictive_router,action_router,auth_router,workflow_router,security_router,evidence_router,followup_router,notification_router,task_router,hotspot_router):
         app.include_router(r)
 
     @app.get("/",include_in_schema=False)
     def home():return FileResponse(ROOT/"frontend"/"index.html")
+
+    @app.get("/sw.js",include_in_schema=False)
+    def offline_shell():return FileResponse(ROOT / "frontend" / "sw.js",media_type="application/javascript",headers={"Cache-Control":"no-cache"})
 
     @app.get("/hotspots.js",include_in_schema=False)
     def hotspot_script():return FileResponse(ROOT/"frontend"/"hotspots.js",media_type="text/javascript")
